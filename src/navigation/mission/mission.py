@@ -17,11 +17,17 @@ from nav_msgs.msg import OccupancyGrid, Odometry, Path as RosPath
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
+from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, UInt16
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+
+from proximity import Proximity
+
+
+WAIT_CLOUD = '等待本帧近场点云'
 
 
 @dataclass
@@ -94,7 +100,13 @@ class Mission(Node):
         self.keyboard_w = param('keyboard_max_yaw_rate', self.max_w)
         self.active = False
         self.manual = False
-        self.ground_wait = None
+        self.paused = None
+        self.wait_release = False
+        self.cloud_pending = False
+        self.guard = Proximity(param('half_length', .25), param('half_width', .25),
+                               param('stop_margin', .20), param('slow_margin', .48))
+        self.create_subscription(PointCloud2, '/perception/near_obstacles', self.guard.update,
+                                 qos_profile_sensor_data)
         self.ticket = 0
         self.goal_handle = self.log = None
         self.messages = {}
@@ -143,26 +155,32 @@ class Mission(Node):
         if key == '/chassis/status' and (not self.authorized(msg) or msg.grant != self.grant):
             self.finish('控制权变化或底盘故障')
         elif key == '/odometry/status' and msg.state != msg.TRACKING:
-            self.finish('里程计失效 ' + msg.reason)
+            if msg.state == msg.DEGRADED:
+                self.pause('里程计暂时降级 ' + msg.reason)
+            else:
+                self.finish('里程计失效 ' + msg.reason)
         elif key == '/localization/status' and msg.state != msg.CONFIRMED:
-            self.finish('先验定位失效 ' + msg.reason)
+            if msg.state == msg.DEGRADED:
+                self.pause('先验配准暂时降级 ' + msg.reason)
+            else:
+                self.finish('先验定位失效 ' + msg.reason)
         elif key == '/perception/obstacle_status' and not msg.valid:
-            if self.manual and self.ground_unstable(msg):
-                self.hold_keyboard()
+            if msg.recoverable:
+                self.pause(msg.reason)
             else:
                 self.finish('障碍观测失效 ' + msg.reason)
 
-    @staticmethod
-    def ground_unstable(msg):
-        # 只给地面拟合短时波动留出重测时间，断流、配对失败等仍立即撤权。
-        return not msg.valid and msg.reason.startswith('地面')
-
-    def hold_keyboard(self):
-        if self.ground_wait is None:
-            self.ground_wait = monotonic()
-            self.last_cmd = 0.
-            self.velocity = Twist()
-            self.limited.publish(Twist())
+    def pause(self, reason):
+        if self.paused is not None:
+            return
+        self.paused = monotonic()
+        self.last_cmd = 0.
+        self.velocity = Twist()
+        self.limited.publish(Twist())
+        # 旧规划结果不能在恢复后接管速度，保留当前必经点重新规划。
+        if not self.manual and self.phase != 'arming':
+            self.wait_for_path()
+        self.report('感知暂停，' + reason)
 
     def age(self, stamp):
         return (self.get_clock().now().nanoseconds - Time.from_msg(stamp).nanoseconds)*1e-9
@@ -181,16 +199,30 @@ class Mission(Node):
         self.odom = self.reading('/odom', 0.25)
         odom = self.reading('/odometry/status', 0.25)
         perception = self.reading('/perception/obstacle_status', 0.30)
-        if odom.state != odom.TRACKING or not -0.05 <= self.age(odom.last_valid_stamp) <= 0.25:
+        if (odom.state not in (odom.TRACKING, odom.DEGRADED) or
+                not -0.05 <= self.age(odom.last_valid_stamp) <= 0.25):
             raise ValueError('里程计未稳定 ' + odom.reason)
         if (not -0.05 <= self.age(perception.sample_stamp) <= 0.30 or
-                (not perception.valid and not (manual and self.ground_unstable(perception)))):
+                (not perception.valid and not perception.recoverable)):
             raise ValueError('雷达观测失效，' + (perception.reason or '采样超时'))
         self.clearance = perception.clearance
+        wait = ''
+        near = Time.from_msg(perception.near_stamp).nanoseconds
+        if not perception.valid:
+            wait = perception.reason or '等待有效观测'
+        elif not near or not -0.05 <= (self.get_clock().now().nanoseconds - self.guard.stamp)*1e-9 <= .30:
+            wait = '近场点云缺失或已超时'
+        elif self.guard.stamp < near:
+            wait = WAIT_CLOUD
+        if odom.state == odom.DEGRADED:
+            wait = '里程计暂时降级'
         if self.mode == 'prior':
             loc = self.reading('/localization/status', 0.35)
-            if loc.state != loc.CONFIRMED or not -0.05 <= self.age(loc.last_valid_stamp) <= 1.5:
+            if (loc.state not in (loc.CONFIRMED, loc.DEGRADED) or
+                    not -0.05 <= self.age(loc.last_valid_stamp) <= 1.5):
                 raise ValueError('先验配准未确认 ' + loc.reason)
+            if loc.state == loc.DEGRADED:
+                wait = '先验配准暂时降级'
         if self.hardware:
             self.board = self.reading('/chassis/status', 0.20)
             if not self.authorized(self.board):
@@ -203,7 +235,8 @@ class Mission(Node):
                 raise ValueError('键盘已断开')
             if keyboards > 1:
                 raise ValueError('请只保留一个键盘控制终端')
-            return perception.valid
+        if manual or wait:
+            return wait
         self.grid = self.reading('/global_costmap/costmap', 0.8)
         if self.grid.header.frame_id != self.frame or self.grid.info.resolution <= 0:
             raise ValueError('全局代价地图坐标或分辨率不符')
@@ -214,6 +247,7 @@ class Mission(Node):
             raise ValueError('车体 TF 已超时')
         t = transform.transform
         self.pose = Point(t.translation.x, t.translation.y, yaw(t.rotation))
+        return ''
 
     def stamp_pose(self, point):
         pose = PoseStamped()
@@ -253,13 +287,20 @@ class Mission(Node):
     def get_grant(self, manual):
         if self.active:
             raise ValueError('已有任务，请先取消当前任务')
-        self.check(manual)
+        wait = self.check(manual)
+        if wait:
+            raise ValueError(wait)
+        self.paused = None
+        self.cloud_pending = False
         if self.hardware and self.board.flags & 2:
             raise ValueError('上一次控制尚未释放，请等待新的底盘授权号后再试')
         self.grant = self.board.grant if self.hardware else 0
 
     def start_manual(self, request, response):
-        if self.active and not self.manual:
+        if self.active and self.manual:
+            response.message = '键盘控制已申请，无需重复按回车'
+            return response
+        if self.active:
             self.finish('键盘请求接管')
             wait = '并等待底盘重新授权' if self.hardware else ''
             response.message = f'导航已取消。请确认车已停稳{wait}后再按回车'
@@ -270,7 +311,6 @@ class Mission(Node):
             response.message = str(exc)
             return response
         self.active = self.manual = True
-        self.ground_wait = None
         self.phase = 'arming'
         self.started = self.last_key = monotonic()
         self.last_cmd = 0.
@@ -293,8 +333,13 @@ class Mission(Node):
             return
         self.key_stamp = stamp
         self.last_key = monotonic()
-        if self.ground_wait is not None:
+        if self.paused is not None:
             return
+        if self.wait_release:
+            # 不采纳暂停前仍按住的按键。先看到一次松手零速，再接受新按键。
+            if any(planar):
+                return
+            self.wait_release = False
         self.last_cmd = self.last_key - max(0., self.age(msg.header.stamp))
         self.velocity = v
 
@@ -485,13 +530,17 @@ class Mission(Node):
                 if not self.free(p):
                     break
                 path.append(p)
-            self.follow(self.extend(path) if path[-1] is target else path)
+            # 错过拐点或暂停后先回到当前必经点，避免控制器沿后续路段再次切弯。
+            self.follow(self.extend(path) if path[-1] is target and not self.force_plan else path)
         self.dispatch(self.planner, goal, 'planning', planned)
 
     def extend(self, path):
         # 仅连续串联到下一停车点。必经点通过与否始终由实测位姿判定。
         for i in range(self.index, len(self.points)-1):
             if self.points[i].kind == 'stop':
+                break
+            # Nav2 会直接检查路径终点。闭合路线先走完前面的必经点，再下发返回段。
+            if distance(self.pose, self.points[i+1]) <= .20:
                 break
             extra = segment(self.points[i], self.points[i+1])[1:]
             if not all(self.free(p) for p in extra):
@@ -578,31 +627,41 @@ class Mission(Node):
         result.angular.z = v.angular.z/scale
         return result
 
+    def publish_command(self, cmd):
+        previous = self.guard.reason
+        self.limited.publish(self.guard.limit(cmd, self.odom.twist.twist))
+        if previous != self.guard.reason:
+            self.report(self.guard.reason or '近场限速解除')
+
     def tick(self):
         if not self.active:
             return
         try:
-            observed = self.check(self.manual)
+            wait = self.check(self.manual)
         except (ValueError, TransformException) as exc:
             self.finish(str(exc))
             return
         now = monotonic()
         cmd = Twist()
-        if self.manual:
-            if not observed:
-                self.hold_keyboard()
-            if self.ground_wait is not None:
-                if now - self.ground_wait >= .25:
-                    reason = self.messages['/perception/obstacle_status'][0].reason or '观测恢复超时'
-                    self.finish(f'地面观测失效已达 0.25 秒，{reason}')
-                    return
-                # 暂停时不发起握手，已握手则下方按原周期发零速。
-                if not observed and self.phase == 'arming':
-                    return
-                if observed:
-                    self.ground_wait = None
-                    self.key_stamp = self.get_clock().now().nanoseconds
-                    self.last_cmd = 0.
+        if self.manual and self.phase == 'manual' and now-self.last_key > .25:
+            self.finish('键盘输入断开')
+            return
+        first_lag = wait == WAIT_CLOUD and not self.cloud_pending
+        self.cloud_pending = wait == WAIT_CLOUD
+        if first_lag and self.paused is None:
+            # 两个话题可能交换到达次序。这一拍只发零速，不取消路径或要求重新按键。
+            self.velocity = Twist()
+        elif wait:
+            self.pause(wait)
+            if now - self.paused >= .30:
+                self.finish('感知恢复超时，' + wait)
+                return
+        elif self.paused is not None:
+            self.paused = None
+            self.key_stamp = self.get_clock().now().nanoseconds
+            self.wait_release = self.manual
+            self.last_cmd = 0.
+            self.report('感知恢复，等待新按键' if self.manual else '感知恢复，重新规划')
         if self.hardware:
             if self.board.grant != self.grant or (self.phase != 'arming' and not self.board.ready):
                 self.finish('底盘授权已失效')
@@ -613,18 +672,19 @@ class Mission(Node):
                 if now-self.started >= .6:
                     self.finish('零速握手未确认')
                 return
+        if wait:
+            self.limited.publish(cmd)
+            return
         if self.manual:
             if self.phase == 'arming':
                 self.phase = 'manual'
                 self.key_stamp = self.get_clock().now().nanoseconds
                 self.last_key = now
+                self.wait_release = True
                 self.report('键盘已就绪' + ('' if self.hardware else '，USB 已关闭'))
-            if now-self.last_key > .25:
-                self.finish('键盘输入断开')
-                return
-            if observed and now-self.last_cmd < .15:
+            if now-self.last_cmd < .15:
                 cmd = self.limit_velocity(self.keyboard_speed, self.keyboard_w)
-            self.limited.publish(cmd)
+            self.publish_command(cmd)
             return
         if now-self.last_record >= .10:
             self.last_record = now
@@ -645,7 +705,7 @@ class Mission(Node):
             elif self.phase in ('sending', 'planning') and now-self.sent_at > 2.:
                 self.wait_for_path()
         if self.active:
-            self.limited.publish(cmd)
+            self.publish_command(cmd)
 
 
 def main():

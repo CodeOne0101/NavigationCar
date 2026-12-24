@@ -31,12 +31,7 @@ public:
         min_height_(positive("min_height", 0.06)), max_height_(positive("max_height", 1.2)),
         half_length_(positive("half_length", 0.22)), half_width_(positive("half_width", 0.19)),
         voxel_(positive("voxel_size", 0.06)), max_age_ns_(positive("max_age_s", 0.3) * 1e9),
-        ground_({positive("ground.min_radius", 0.35), positive("ground.max_radius", 6.0),
-                 positive("ground.cell_size", 0.03), positive("ground.max_cell_span", 0.08),
-                 positive("ground.max_slope", 0.6), positive("ground.tolerance", 0.028),
-                 positive("ground.smoothing_s", 0.15), positive("ground.hold_s", 0.25),
-                 declare_parameter<int64_t>("ground.min_cells", 30)}),
-        window_(get_parameter("ground.hold_s").as_double()), near_field_(voxel_),
+        base_height_(positive("base_height", 0.12)), ground_(base_height_), near_field_(voxel_),
         require_near_(declare_parameter<bool>("require_near_field", false)) {
         if (min_height_ >= max_height_ || voxel_ < 0.005f || voxel_ > 0.5f || max_age_ns_ > 1000000000) {
             throw std::invalid_argument("高度阈值、体素尺寸或点云时效无效");
@@ -57,7 +52,7 @@ public:
         timer_ = create_wall_timer(100ms, [this] { heartbeat(); });
         pair_timeout_ = create_wall_timer(kPairWait, [this] {
             pair_timeout_->cancel();
-            if (pending_) reject("等待扫描末点的同帧里程计超时");
+            if (pending_) reject("等待扫描末点的同帧里程计超时", false, true);
         });
         pair_timeout_->cancel();
     }
@@ -106,7 +101,6 @@ private:
         window_.clear();
         near_field_.clear();
         clear_pending();
-        ground_.reset();
     }
 
     void clear_pending() {
@@ -118,7 +112,7 @@ private:
 
     int64_t clock_ns() {
         const auto current = now().nanoseconds();
-        // 时钟重置后允许从新时基重新建立地面。普通坏帧不能清掉已见采样的上界。
+        // 时钟重置后重新建立位姿窗口。普通坏帧不能清掉已见采样的上界。
         if (last_seen_ns_ - current > kFutureTolerance) {
             last_seen_ns_ = 0;
             reset_window();
@@ -186,12 +180,11 @@ private:
         add("output_points", status_.output_points);
         add("ground_z", status_.ground_z);
         add("processing_ms", status_.processing_ms);
-        add("coverage_rechecks", rechecks_);
-        add("coverage_recovered", recovered_);
+        add("ground_samples", ground_.samples());
         add("pair_wait_ms", pair_wait_ms_);
         add("near_measured", near_measured_);
         add("near_projected", near_projected_);
-        add("near_history_frames", near_field_.frames());
+        add("low_obstacle_voxels", near_field_.cached());
         diagnostics_->publish(msg);
     }
 
@@ -202,12 +195,11 @@ private:
         status_pub_->publish(status_);
     }
 
-    void reject(const std::string& reason, bool clear_sample = false) {
+    void reject(const std::string& reason, bool clear_sample = false, bool recoverable = false) {
         clear_pending();
-        // 坏点云不能延续历史观测。仍保留有效里程计作为下一帧逐点插值的左端点。
+        // 单帧未配对时冻结输出，保留已观测的盲区障碍。时基重置后不可跨坐标系重投影。
         if (clear_sample) window_.clear();
-        else window_.clear_scans();
-        near_field_.clear();
+        if (!recoverable) near_field_.clear();
         near_measured_ = near_projected_ = 0;
         if (clear_sample) {
             status_.sample_stamp = builtin_interfaces::msg::Time{};
@@ -215,10 +207,12 @@ private:
             sample_ns_ = 0;
         }
         status_.valid = false;
+        status_.recoverable = recoverable;
+        status_.near_stamp = builtin_interfaces::msg::Time{};
         status_.clearance = kUnknown;
         status_.reason = reason;
         status_.output_points = 0;
-        status_.ground_z = ground_.available(sample_ns_) ? ground_.origin_z() : kUnknown;
+        status_.ground_z = kUnknown;
         status_.processing_ms = clear_sample ? 0 : elapsed_ms();
         report();
     }
@@ -239,10 +233,11 @@ private:
         const Eigen::Vector3d t(p.x, p.y, p.z);
         if (msg.header.frame_id != "odom" || msg.child_frame_id != "base_link" ||
             stamp <= 0 || age < -kFutureTolerance || age > max_age_ns_ || !t.allFinite() ||
-            !q.coeffs().allFinite() || std::abs(q.squaredNorm() - 1.) > 1e-4) {
+            !q.coeffs().allFinite() || std::abs(q.squaredNorm() - 1.) > 1e-4 ||
+            q.toRotationMatrix()(2, 2) < 0.85) {
             window_.clear();
             near_field_.clear();
-            if (pending_ || near_required()) reject("近场或地面配对里程计无效");
+            if (pending_ || near_required()) reject("近场配对里程计无效");
             return;
         }
         if (!window_.pose(stamp, Eigen::Translation3d(t) * q.normalized())) {
@@ -251,26 +246,18 @@ private:
         }
         if (!pending_ || stamp < end_ns_) return;
         if (stamp != end_ns_ || Steady::now() - received_ >= kPairWait || age + end_ns_ - sample_ns_ > max_age_ns_) {
-            return reject("扫描末点的同帧里程计缺失或迟到");
+            return reject("扫描末点的同帧里程计缺失或迟到", false, true);
         }
         pair_timeout_->cancel();
         pair_wait_ms_ = elapsed_ms();
-        complete(std::move(pending_));
+        auto cloud = std::move(pending_);
+        publish_obstacles(*cloud);
     }
 
     bool near_required() const { return require_near_ || near_output_->get_subscription_count(); }
 
-    void complete(Cloud::ConstSharedPtr cloud) {
-        if (ground_.needs_coverage()) {
-            ++rechecks_;
-            if (!window_.recheck(ground_, sample_ns_, end_ns_)) return reject(ground_.reason());
-            ++recovered_;
-        }
-        publish_obstacles(*cloud);
-    }
-
     void on_cloud(Cloud::ConstSharedPtr cloud) {
-        if (pending_) reject("下一帧到达前未收到配对里程计");
+        if (pending_) reject("下一帧到达前未收到配对里程计", false, true);
         const auto& msg = *cloud;
         received_ = Steady::now();
         pair_wait_ms_ = 0.f;
@@ -291,13 +278,8 @@ private:
         sample_ns_ = stamp;
         if (!has_transform_ || conflict_) return reject("雷达静态外参缺失或冲突");
 
-        // 只有状态订阅时仍检查时序与地面，无需缓存每个回波供第二遍筛选。
-        const bool need_points = output_->get_subscription_count() || near_output_->get_subscription_count() ||
-                                 clearing_->get_subscription_count();
         points_.clear();
-        if (need_points) points_.reserve(msg.width);
-        bool has_return = false;
-        ground_.begin_frame();
+        points_.reserve(msg.width);
         uint32_t offset = 0;
         for (std::size_t i = 0; i < msg.width; ++i) {
             sensors::LidarPoint raw;
@@ -311,24 +293,18 @@ private:
             if (p.isZero(0) || p.squaredNorm() > 1000.f * 1000.f) continue;
             const Vec body = rotation_ * p + translation_;
             if (std::abs(body.x()) < half_length_ && std::abs(body.y()) < half_width_) continue;
-            has_return = true;
-            ground_.add(body, raw.offset_time);
-            if (need_points) points_.push_back({body, p, raw.offset_time});
+            points_.push_back({body, p, raw.offset_time});
         }
-        if (!has_return) return reject("整帧没有有效雷达回波", true);
+        if (points_.empty()) return reject("整帧没有有效雷达回波", true);
         end_ns_ = stamp + offset;
         if (age + kFutureTolerance < offset) return reject("雷达末点时间超前", true);
-        const bool good = ground_.update(stamp);
-        if (!good && (!ground_.needs_coverage() || !window_.can_check(end_ns_))) {
-            return reject(ground_.reason());
-        }
-        // 导航只允许碰撞节点消费与该帧里程计严格配对的近场。等待期间不刷新状态。
-        if ((!good || near_output_->get_subscription_count()) && !window_.matched(end_ns_)) {
+        // 配对超时立即标记暂停。允许下一帧恢复，不以远处能否看到地面决定近场有效性。
+        if (!window_.matched(end_ns_)) {
             pending_ = std::move(cloud);
             pair_timeout_->reset();
             return;
         }
-        complete(std::move(cloud));
+        publish_obstacles(msg);
     }
 
     static Cloud::UniquePtr make_cloud(const std_msgs::msg::Header& header, std::size_t count) {
@@ -356,21 +332,26 @@ private:
     }
 
     void publish_obstacles(const Cloud& input) {
-        // 等待里程计时可能新增订阅。仅检查了地面的帧不能当作空障碍云发送。
-        const bool collision = !points_.empty() && near_output_->get_subscription_count() != 0;
-        if (collision && !window_.matched(end_ns_)) return reject("近场缺少同帧里程计");
-        if (collision) near_field_.begin(window_, sample_ns_, end_ns_);
-        else near_field_.clear();
-        window_.remember(ground_, sample_ns_, end_ns_);
+        const bool collision = near_output_->get_subscription_count() != 0;
+        const auto& pose = window_.latest();
+        ground_.begin(pose);
+        if (collision) {
+            near_field_.begin(pose, end_ns_, rotation_, translation_, base_height_ + translation_.z());
+        } else {
+            near_field_.clear();
+        }
         if (!voxels_.empty()) voxels_.clear();
         Cloud::UniquePtr msg;
         // 遮挡方向止于最近的实测障碍，无障碍时才可向地面回波清除。
         struct Beam { const Point* point = nullptr; float range = 0; bool hit = false; };
         std::array<Beam, 1440> beams{};
         const bool clear = clearing_->get_subscription_count() > 0;
-        if (!points_.empty() && output_->get_subscription_count()) msg = make_cloud(input.header, points_.size());
+        if (output_->get_subscription_count()) msg = make_cloud(input.header, points_.size());
         for (const auto& point : points_) {
-            const float height = ground_.relative_height(point.body);
+            Vec corrected;
+            if (!window_.compensate(point.body, sample_ns_ + point.offset_ns, corrected))
+                return reject("缺少帧内插值里程计", false, true);
+            const float height = ground_.height(corrected);
             if (clear && height >= -0.06f && height <= max_height_) {
                 const Vec delta = point.body - translation_;
                 const float range = delta.head<2>().squaredNorm();
@@ -381,8 +362,8 @@ private:
                     beam = {&point, range, hit};
             }
             if (height < min_height_ || height > max_height_) continue;
-            if (collision && !near_field_.add(window_, point.body, point.offset_ns, height)) {
-                return reject("近场实测点超过容量或缺少帧内插值所需的里程计");
+            if (collision && !near_field_.add(corrected, height)) {
+                return reject("低障碍体素超过缓存容量");
             }
             // 代价地图只使用本帧实际测量，保留原雷达光心和采样时间。
             if (msg && voxels_.insert(voxel_key(point.body, voxel_)).second) append(*msg, point.sensor);
@@ -412,6 +393,8 @@ private:
         }
         if (msg) output_->publish(std::move(msg));
         status_.valid = collision || !require_near_;
+        status_.recoverable = false;
+        status_.near_stamp = rclcpp::Time(collision ? end_ns_ : 0, RCL_ROS_TIME);
         status_.ground_z = ground_.origin_z();
         status_.output_points = voxels_.size();
         status_.processing_ms = elapsed_ms();
@@ -421,15 +404,15 @@ private:
 
     const float min_height_, max_height_, half_length_, half_width_, voxel_;
     const int64_t max_age_ns_;
+    const float base_height_;
     Ground ground_;
-    static constexpr auto kPairWait = 60ms;
+    static constexpr auto kPairWait = 100ms;  // 一帧，仍受点云最大时龄约束
     SupportWindow window_;
     NearField near_field_;
     const bool require_near_;
     std::size_t near_measured_ = 0, near_projected_ = 0;
     float pair_wait_ms_ = 0;
     int64_t end_ns_ = 0;
-    uint64_t rechecks_ = 0, recovered_ = 0;
     Cloud::ConstSharedPtr pending_;
     Eigen::Matrix3f rotation_ = Eigen::Matrix3f::Identity();
     Vec translation_ = Vec::Zero();

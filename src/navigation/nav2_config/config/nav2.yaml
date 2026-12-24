@@ -104,19 +104,14 @@ collision_monitor:
   transform_tolerance: 0.20
   base_shift_correction: false
   stop_pub_timeout: 60.0
-  polygons: [Stop, Slow]
+  # 贴身区域独立截停。外圈方向判断与减速恢复在 mission 中完成。
+  polygons: [Stop]
   Stop:
     type: circle
     action_type: stop
     max_points: 0
     visualize: true
     polygon_pub_topic: /safety/stop_zone
-  Slow:
-    type: circle
-    action_type: slowdown
-    max_points: 1
-    slowdown_ratio: 0.35
-    visualize: false
   observation_sources: [cloud]
   cloud:
     type: pointcloud

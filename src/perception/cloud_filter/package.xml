@@ -2,7 +2,7 @@
 <package format="3">
   <name>cloud_filter</name>
   <version>0.1.0</version>
-  <description>近距地面估计与导航障碍点云。</description>
+  <description>按标定高度和重力方向过滤障碍物，生成导航与近场点云。</description>
   <maintainer email="dev@todo.com">user</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

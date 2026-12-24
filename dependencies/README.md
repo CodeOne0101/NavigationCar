@@ -3,9 +3,9 @@
 使用 Ubuntu 22.04、ROS 2 Humble、系统 Python 3 和 C++17。在已配置 ROS 2 软件源的机器上可检查下列依赖。
 
 ```bash
-sudo apt install build-essential cmake python3-colcon-common-extensions python3-yaml python3-numpy \
+sudo apt install build-essential cmake python3-colcon-common-extensions python3-yaml python3-numpy python3-pyqt5 \
   ros-humble-desktop ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-nav2-mppi-controller \
-  ros-humble-nav2-collision-monitor ros-humble-nav2-smac-planner ros-humble-gtsam ros-humble-teleop-twist-keyboard \
+  ros-humble-nav2-collision-monitor ros-humble-nav2-smac-planner ros-humble-gtsam \
   ros-humble-pcl-conversions ros-humble-rosbag2 libpcl-dev libeigen3-dev libgoogle-glog-dev \
   libyaml-cpp-dev libssl-dev libomp-dev
 ```

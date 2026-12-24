@@ -4,9 +4,9 @@ calibrated: false
 # 车体外廓 50 cm × 50 cm，以下为半长和半宽。长度 m，角度 rad。
 half_length: 0.25
 half_width: 0.25
-# 暂按运动中心离地 0.12 m、雷达光心离地约 0.30 m 估算，落地实测后复核。
+# 雷达光心离地 0.40 m，运动中心高度暂用 0.12 m，两项之和应为光心高度。
 base_height: 0.12
-lidar_xyz: [0.0, 0.0, 0.18]  # 相对运动中心，Z = 光心离地高度 - base_height
+lidar_xyz: [0.0, 0.0, 0.28]  # 相对运动中心，Z = 光心离地高度 - base_height
 lidar_rpy: [0.0, 0.0, 0.0]  # MID-360 的 X 轴朝前，Z 轴朝上
 # DALIO e740a3d5 的 MID-360 内参，雷达与 IMU 轴平行。
 lidar_in_imu: [-0.011, -0.02329, 0.04412]

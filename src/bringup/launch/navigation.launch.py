@@ -43,8 +43,8 @@ def nav_params(mode, cfg, sim):
     nav['controller_server']['FollowPath'].update(
         vx_max=speed, vx_min=-speed, vy_max=speed, wz_max=cfg['max_yaw_rate'])
     collision = nav['collision_monitor']
-    collision['Stop']['radius'] = radius + cfg['stop_margin']
-    collision['Slow']['radius'] = radius + cfg['slow_margin']
+    # 最内圈继续由独立的 Nav2 节点全向截停。外侧停车和减速区随当前运动方向判断。
+    collision['Stop']['radius'] = radius + min(0.05, cfg['stop_margin'])
     result = {name: {'ros__parameters': dict(values, use_sim_time=sim)}
               for name, values in nav.items()}
     for name, values in [('local_costmap', local), ('global_costmap', world)]:
@@ -152,7 +152,7 @@ def setup(context):
              [share('localization', 'config/localization.yaml')])
 
     # 键盘与导航共享近场保护。纯建图不启动规划器、控制器或地图服务器。
-    node('cloud_filter', 'cloud_filter', dict(shape, require_near_field=True),
+    node('cloud_filter', 'cloud_filter', dict(shape, base_height=cfg['base_height'], require_near_field=True),
          [share('cloud_filter', 'config/filter.yaml')])
     params = nav_params(mode, cfg, sim)
     managed = ['collision_monitor']
@@ -173,7 +173,8 @@ def setup(context):
         # mission 分别限速，USB 桥对防撞后的速度取两种模式的共同上限。
         bridge = {k: max(limits[k], keyboard['keyboard_' + k]) for k in limits}
         node('usb_bridge', 'usb_bridge', dict(bridge, port=port))
-    node('mission', 'mission', dict(limits, **keyboard, mode=mode, route=route, hardware=bool(port),
+    guard = {k: cfg[k] for k in ('half_length', 'half_width', 'stop_margin', 'slow_margin')}
+    node('mission', 'mission', dict(limits, **keyboard, **guard, mode=mode, route=route, hardware=bool(port),
          corner_speed=cfg['corner_speed'], run_dir=str(Path(arg('runs')).resolve())))
     if arg('rviz') == 'true':
         node('rviz2', 'rviz2', arguments=['-d', share('bringup', 'rviz/navigation.rviz'),

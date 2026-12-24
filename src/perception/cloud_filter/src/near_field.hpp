@@ -2,7 +2,9 @@
 
 #include "support_window.hpp"
 
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace cloud_filter {
 inline uint64_t voxel_key(const Vec& point, float voxel) {
@@ -13,80 +15,88 @@ inline uint64_t voxel_key(const Vec& point, float voxel) {
     return (axis(point.x()) << 42) | (axis(point.y()) << 21) | axis(point.z());
 }
 
-// 朝下安装的 MID360 在接近低杆时会失去回波。保存近期实际测量，在当前
-// 扫描末点的 base_link 中重新去重。只补近场，不参与地面拟合和代价地图清空。
+// 低物体可能在进入 1.4 m 近场之前就消失在下视盲区。只保存实测体素，
+// 使用 odom 坐标重投影。已重新进入视场的旧点到期后移除，盲区内不靠超时清障。
 class NearField {
 public:
     explicit NearField(float voxel) : voxel_(voxel) {}
 
     void clear() {
-        previous_.clear();
-        current_.low.clear();
+        low_.clear();
         points_.clear();
         occupied_.clear();
     }
 
-    void begin(const SupportWindow& window, int64_t start, int64_t end) {
-        current_.start = start;
-        current_.end = end;
-        current_.pose = window.latest();
-        current_.low.clear();
+    void begin(const SupportWindow::Transform& pose, int64_t end, const Eigen::Matrix3f& rotation,
+               const Vec& sensor, float lidar_height) {
+        end_ = end;
+        pose_ = pose.cast<float>();
+        sensor_ = sensor;
+        sensor_from_body_ = rotation.transpose();
+        height_ = lidar_height;
+        range_ = std::max(kNear, height_ / kDown + 0.25f);
         points_.clear();
         occupied_.clear();
-        while (!previous_.empty() && end - previous_.front().start > kRetention) previous_.pop_front();
     }
 
-    bool add(const SupportWindow& window, const Vec& point, uint32_t offset, float height) {
-        if (!near(point)) return true;
-        Vec corrected;
-        if (!window.compensate(point, current_.start + offset, current_.end, corrected)) return false;
-        if (insert(corrected) && height <= 0.30f) {
-            if (current_.low.size() >= kMaxLow) return false;
-            current_.low.push_back(corrected);
-        }
+    bool add(const Vec& point, float height) {
+        const float r2 = point.head<2>().squaredNorm();
+        if (r2 <= kNear * kNear) insert(point);
+        if (height > height_ || r2 > range_ * range_) return true;
+        const Vec world = pose_ * point;
+        const auto key = voxel_key(world, voxel_);
+        if (low_.size() >= 65536 && !low_.count(key)) return false;
+        // 视场边缘偶尔有略低于标称角度的回波。以实测位置为基准，静止时不永久保留噪点。
+        low_[key] = {world, end_, std::min(0.f, edge(point))};
         return true;
     }
 
     const std::vector<Vec>& finish() {
         measured_ = points_.size();
-        const auto inverse = current_.pose.inverse();
-        for (auto it = previous_.rbegin(); it != previous_.rend(); ++it) {
-            const Eigen::Isometry3f delta = (inverse * it->pose).cast<float>();
-            for (const Vec& point : it->low) {
-                const Vec projected = delta * point;
-                if (near(projected)) insert(projected);
+        const auto inverse = pose_.inverse();
+        for (auto it = low_.begin(); it != low_.end();) {
+            const auto& observation = it->second;
+            const Vec point = inverse * observation.world;
+            const float r2 = point.head<2>().squaredNorm();
+            const bool blind = edge(point) < observation.edge - 0.0001f;
+            if (r2 > range_ * range_ || (!blind && end_ - observation.ns > 300000000LL)) {
+                it = low_.erase(it);
+                continue;
             }
+            if (observation.ns != end_ && r2 <= kNear * kNear) insert(point);
+            ++it;
         }
-        // 只存本次实测值。历史重投影不能续期，帧数和每帧低点数都有硬上限。
-        if (previous_.size() == kMaxFrames) previous_.pop_front();
-        if (!current_.low.empty()) previous_.push_back(std::move(current_));
         return points_;
     }
 
-    std::size_t measured() const { return measured_; }
-    std::size_t frames() const { return previous_.size(); }
+    size_t measured() const { return measured_; }
+    size_t cached() const { return low_.size(); }
 
 private:
-    static constexpr int64_t kRetention = 300000000LL;
-    static constexpr std::size_t kMaxFrames = 32;
-    static constexpr std::size_t kMaxLow = 8192;
-    struct Frame {
-        int64_t start = 0, end = 0;
-        SupportWindow::Transform pose = SupportWindow::Transform::Identity();
-        std::vector<Vec> low;
+    static constexpr float kNear = 1.4f;
+    static constexpr float kDown = 0.12278456f;  // tan(7°)
+    struct Observation {
+        Vec world;
+        int64_t ns;
+        float edge;
     };
-    static bool near(const Vec& p) { return p.head<2>().squaredNorm() <= 1.4f * 1.4f; }
-    bool insert(const Vec& p) {
-        if (!occupied_.insert(voxel_key(p, voxel_)).second) return false;
-        points_.push_back(p);
-        return true;
+    float edge(const Vec& point) const {
+        const Vec ray = sensor_from_body_ * (point - sensor_);
+        return ray.z() + kDown * ray.head<2>().norm();
+    }
+    void insert(const Vec& point) {
+        if (occupied_.insert(voxel_key(point, voxel_)).second) points_.push_back(point);
     }
 
     const float voxel_;
-    std::deque<Frame> previous_;
-    Frame current_;
-    std::size_t measured_ = 0;
+    int64_t end_ = 0;
+    float height_ = 0, range_ = 0;
+    Eigen::Isometry3f pose_;
+    Eigen::Matrix3f sensor_from_body_;
+    Vec sensor_;
+    std::unordered_map<uint64_t, Observation> low_;
     std::vector<Vec> points_;
     std::unordered_set<uint64_t> occupied_;
+    size_t measured_ = 0;
 };
 }  // namespace cloud_filter

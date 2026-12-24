@@ -43,11 +43,13 @@ struct Projection {
     for (int frame = 0; frame < static_cast<int>(frames.size()); ++frame) {
       const auto& f = frames[frame];
       const auto origin = cell((f.optimized * lidar).head<2>());
+      // 高度沿重力对齐的 odom 竖直方向计算，避免车体俯仰把远处地面抬成墙。
+      const Eigen::Vector3d up = f.odom.linear().row(2).transpose();
       // 同一方位优先采用最近的障碍。没有障碍时，地面回波给出最远可清除位置。
       struct Ray { double distance = 0.; Eigen::Vector2i end; bool hit = false; };
       std::array<Ray, 1440> rays{};
       for (const auto& p : f.cloud) {
-        const double height = base_height + p.z();
+        const double height = base_height + up.dot(p.cast<double>());
         if (height < -0.08 || height > max_height ||
             (std::abs(p.x()) < half_length && std::abs(p.y()) < half_width)) continue;
         const Eigen::Vector2d v = p.head<2>().cast<double>() - lidar.head<2>();

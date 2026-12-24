@@ -90,6 +90,8 @@ public:
         load_transform("mapping.extrinsic", cfg.offset_T_L_I_, cfg.offset_R_L_I_);
         cfg.PX4_T_I_.topLeftCorner<3, 3>() = base_from_imu;
         cfg.PX4_T_I_.topRightCorner<3, 1>() = imu_in_base;
+        // 地面高度投影使用 odom 的竖直方向，保留实际初始横滚和俯仰。
+        cfg.gravity_align_en_ = true;
         frontend_ = std::make_unique<Frontend>(config_);
 
         const auto lidar = declare_parameter<std::string>("common.lid_topic", "/sensors/lidar/points");
