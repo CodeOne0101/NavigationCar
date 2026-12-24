@@ -1,0 +1,6 @@
+.vscode
+build
+package.xml
+# 本工作区随源码携带已选定的 ROS 2 清单，迁移时必须保留。
+!package.xml
+__pycache__

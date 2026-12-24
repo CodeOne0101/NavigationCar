@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(cloud_filter)
+
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
+set(dependencies rclcpp sensor_msgs nav_msgs tf2_msgs diagnostic_msgs nav_interfaces sensors)
+foreach(dependency IN LISTS dependencies)
+  find_package(${dependency} REQUIRED)
+endforeach()
+
+add_executable(cloud_filter src/cloud_filter.cpp)
+target_compile_features(cloud_filter PRIVATE cxx_std_17)
+target_compile_options(cloud_filter PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(cloud_filter Eigen3::Eigen)
+ament_target_dependencies(cloud_filter ${dependencies})
+install(TARGETS cloud_filter DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+ament_package()

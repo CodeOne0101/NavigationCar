@@ -1,0 +1,6 @@
+# 场地未测绘，演示坐标须在 RViz 核对后替换。
+mode: prior
+waypoints:
+  - {x: 1.5, y: 0.0, type: pass}
+  - {x: 1.5, y: 1.0, type: pass}
+  - {x: 0.0, y: 1.0, yaw: 1.57, type: stop}

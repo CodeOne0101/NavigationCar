@@ -1,0 +1,5 @@
+<library path="scan_context">
+  <class name="scan_context" type="scan_context::ScanContext" base_class_type="loop_closure::Detector">
+    <description>按环键检索、按扇区余弦距离验证的 Scan Context 候选检测器</description>
+  </class>
+</library>

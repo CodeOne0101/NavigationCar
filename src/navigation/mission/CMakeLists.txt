@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(mission)
+find_package(ament_cmake REQUIRED)
+install(PROGRAMS mission.py DESTINATION lib/${PROJECT_NAME} RENAME mission)
+install(PROGRAMS keyboard.py DESTINATION lib/${PROJECT_NAME} RENAME keyboard)
+ament_package()

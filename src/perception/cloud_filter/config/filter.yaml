@@ -1,0 +1,18 @@
+cloud_filter:
+  ros__parameters:
+    # 在 base_link 中按估计地面的相对高度过滤，输出保留雷达光心和采样时刻。
+    min_height: 0.06
+    max_height: 1.20
+    voxel_size: 0.06
+    max_age_s: 0.30
+    ground:
+      min_radius: 0.35
+      max_radius: 6.0
+      # 地面拟合格小于输出体素，近墙时减少墙脚与地面落在同一格的概率。
+      cell_size: 0.03
+      max_cell_span: 0.08
+      max_slope: 0.60
+      tolerance: 0.028
+      min_cells: 30
+      smoothing_s: 0.15
+      hold_s: 0.25

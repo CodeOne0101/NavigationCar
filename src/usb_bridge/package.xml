@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>usb_bridge</name>
+  <version>0.1.0</version>
+  <description>底盘 USB CDC 通信、零速使能与超时保护</description>
+  <maintainer email="maintainer@example.com">Navigation</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>nav_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

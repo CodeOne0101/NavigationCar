@@ -1,0 +1,8 @@
+MDK-ARM/Objects/
+MDK-ARM/Listings/
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.uvoptx
+MDK-ARM/*.log
+Tests/.deps/
+Tests/build/
+Tests/__pycache__/

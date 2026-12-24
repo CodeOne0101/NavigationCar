@@ -1,0 +1,91 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 29; 36; 43
+    Frame Rate: 25
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 40
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Enabled: true
+      Topic: {Value: /map, Durability Policy: Transient Local}
+      Alpha: 0.65
+    - Class: rviz_default_plugins/PointCloud2
+      Name: SLAM
+      Enabled: true
+      Topic: {Value: /mapping/global_map, Durability Policy: Transient Local}
+      Size (Pixels): 2
+      Style: Points
+      Color Transformer: AxisColor
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Prior
+      Enabled: false
+      Topic: {Value: /localization/prior, Durability Policy: Transient Local}
+      Style: Points
+      Color Transformer: AxisColor
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Obstacles
+      Topic: {Value: /perception/obstacles, Reliability Policy: Best Effort}
+      Color Transformer: FlatColor
+      Color: 255; 113; 83
+      Size (m): 0.055
+      Enabled: true
+    - Class: rviz_default_plugins/Path
+      Name: Reference
+      Enabled: true
+      Color: 69; 212; 255
+      Line Style: Billboards
+      Line Width: 0.035
+      Topic: {Value: /mission/reference, Durability Policy: Transient Local}
+    - Class: rviz_default_plugins/Path
+      Name: Active
+      Enabled: true
+      Color: 245; 185; 52
+      Topic: {Value: /mission/path}
+    - Class: rviz_default_plugins/Path
+      Name: Actual
+      Enabled: true
+      Color: 91; 251; 161
+      Topic: {Value: /mission/actual}
+    - Class: rviz_default_plugins/PoseArray
+      Name: Waypoints
+      Enabled: true
+      Topic: {Value: /mission/waypoints, Durability Policy: Transient Local}
+    - Class: rviz_default_plugins/Polygon
+      Name: Footprint
+      Enabled: true
+      Topic: {Value: /local_costmap/published_footprint}
+    - Class: rviz_default_plugins/Polygon
+      Name: Stop
+      Enabled: true
+      Topic: {Value: /safety/stop_zone}
+    - Class: rviz_default_plugins/Axes
+      Name: Base
+      Enabled: true
+      Reference Frame: base_link
+      Length: 0.45
+      Radius: 0.025
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic: /initialpose
+    - Class: rviz_default_plugins/SetGoal
+      Topic: /goal_pose
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: <Fixed Frame>
+      Distance: 11
+      Pitch: 1.45
+      Yaw: 0.0
+  Value: true

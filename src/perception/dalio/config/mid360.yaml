@@ -1,0 +1,30 @@
+/**:
+  ros__parameters:
+    # MID360 和内置 IMU，外参由启动入口注入。
+    point_filter_num: 1
+    max_iteration: 10
+    filter_size_surf: 0.30
+    esti_plane_threshold: 0.08
+    common:
+      lid_topic: /sensors/lidar/points
+      imu_topic: /sensors/imu/data
+      time_offset_lidar_to_imu: 0.0
+      plane_threshold: 0.92
+      select_point_svd_threshold: 15.0
+      degradation_inhibition: false
+    preprocess:
+      blind: 0.4
+      timestamp_unit: 3
+    mapping:
+      threads: 3
+      acc_cov: 0.1
+      gyr_cov: 0.2
+      b_acc_cov: 0.03
+      b_gyr_cov: 0.03
+      lidar_meas_cov: 0.0003
+    voxel:
+      voxel_size: 0.5
+      max_layer: 1
+      layer_point_size: [15, 8]
+      planarity_threshold: 0.1
+      full_scan_update: false

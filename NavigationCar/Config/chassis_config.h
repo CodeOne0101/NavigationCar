@@ -1,0 +1,38 @@
+#ifndef CHASSIS_CONFIG_H
+#define CHASSIS_CONFIG_H
+
+/* Keep zero until the actual board, wheel geometry, polarity and wiring pass review. */
+#define NAV_COMMISSIONED 0
+#define NAV_ARM_INPUT_CONFIGURED 0
+#define NAV_ESTOP_INPUT_CONFIGURED 0
+#define NAV_CONTROL_MS 10U
+#define NAV_STATUS_MS 50U
+#define NAV_COMMAND_TIMEOUT_MS 200U
+#define NAV_FEEDBACK_TIMEOUT_MS 100U
+#define NAV_MOTOR_MAX_TEMP 80U
+#define NAV_MAX_RPM 2000.0f
+#define NAV_MAX_VX 0.30f
+#define NAV_MAX_VY 0.30f
+#define NAV_MAX_WZ 0.50f
+/* Confirmed: diameter 150 mm; opposite-wheel center spacing 400 mm. */
+#define NAV_WHEEL_RADIUS_M 0.075f
+#define NAV_OPPOSITE_WHEEL_SPACING_M 0.40f
+/* Omni wheels confirmed; radial-axle/tangential layout inferred from the photo. */
+#define NAV_WHEEL_TYPE_OMNI 1
+/* PROVISIONAL: centered square at 45 degrees, 400 mm wheel-center diagonal.
+ * Verify both projections and the measurement baseline before commissioning. */
+#define NAV_HALF_LENGTH_M (NAV_OPPOSITE_WHEEL_SPACING_M * 0.35355339059f)
+#define NAV_HALF_WIDTH_M (NAV_OPPOSITE_WHEEL_SPACING_M * 0.35355339059f)
+#define NAV_GEAR_RATIO 19.0f
+/* 0 = unknown, 1 = mecanum X, 2 = radial-axle tangential omni. */
+#define NAV_KINEMATICS_MODEL 2
+/* ID order: front-left, front-right, rear-right, rear-left. Verify individually. */
+#define NAV_MOTOR_SIGNS {1.0f, 1.0f, 1.0f, 1.0f}
+/* Initial gains only. dt-based integral; legacy per-sample gains are not copied. */
+#define NAV_SPEED_KP 2.5f
+#define NAV_SPEED_KI 0.0f
+#define NAV_SPEED_KD 0.0f
+#define NAV_MAX_CURRENT 3000.0f
+#define NAV_MAX_INTEGRAL 1000.0f
+/* USB FS: PA11 D-, PA12 D+, no VBUS sensing. Confirm against the actual board. */
+#endif

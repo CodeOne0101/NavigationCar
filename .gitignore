@@ -1,0 +1,55 @@
+# 个人计划、笔记和本地工具设置
+/plan*.md
+/PLAN*.md
+/plans/
+/docs/plan*.md
+/docs/PLAN*.md
+/docs/plans/
+/docs/notes/
+/docs/private/
+*.local.md
+/AGENTS.md
+/CLAUDE.md
+/.agents/
+/.codex/
+/.local/
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.bak
+*~
+
+# 本地凭据和配置
+/.aws/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.local.yaml
+*.local.json
+
+# ROS 2 构建产物和 Python 缓存
+/build/
+/install/
+/log/
+/.ros/
+compile_commands.json
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# 实测地图、录包、运行记录和导出文档
+/maps/
+/output/
+/bags/
+rosbag2_*/
+*.bag
+*.db3
+*.mcap
+*.pcd
+
+# Keil 工程的本地备份，其他生成文件见 NavigationCar/.gitignore
+/NavigationCar/MDK-ARM/*.uvprojx.before-*

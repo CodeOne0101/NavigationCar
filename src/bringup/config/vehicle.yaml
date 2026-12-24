@@ -1,0 +1,20 @@
+# 均为调试初值。实测后修改，并在核对完整 V1 协议及限速后才允许开启串口。
+calibrated: false
+# 车体原点为运动中心，X 前 Y 左 Z 上。ID 1/2/3/4 为左前/右前/右后/左后。
+# 此处是整车外廓半长和半宽，不使用下位机的轮心距。长度 m，角度 rad。
+half_length: 0.22
+half_width: 0.19
+base_height: 0.12
+lidar_xyz: [0.0, 0.0, 0.23]
+lidar_rpy: [0.0, 0.0, 0.0]  # MID-360 的 X 轴朝前，Z 轴朝上
+# DALIO e740a3d5 的 MID-360 内参，雷达与 IMU 轴平行。
+lidar_in_imu: [-0.011, -0.02329, 0.04412]
+min_height: 0.06
+max_height: 1.2
+# 以下为首轮低速参数，需据电机、制动、盲区和实测时延重新标定。
+max_speed: 0.30
+max_yaw_rate: 0.50
+corner_speed: 0.16
+stop_margin: 0.20
+slow_margin: 0.48
+initial_pose: [0.0, 0.0, 0.0, 0.0]   # prior 下的 x, y, z, yaw

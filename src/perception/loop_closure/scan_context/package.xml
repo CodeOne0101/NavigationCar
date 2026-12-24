@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scan_context</name>
+  <version>0.1.0</version>
+  <description>Scan Context 回环候选插件</description>
+  <maintainer email="maintainer@example.com">Navigation</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>loop_closure_api</depend>
+  <depend>pluginlib</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

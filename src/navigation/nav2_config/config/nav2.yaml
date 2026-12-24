@@ -1,0 +1,126 @@
+# 由整车启动文件注入运行模式、车体包络半径和速度上限。
+planner_server:
+  expected_planner_frequency: 2.0
+  planner_plugins: [GridBased]
+  GridBased:
+    plugin: nav2_smac_planner/SmacPlanner2D
+    tolerance: 0.05
+    allow_unknown: false
+    max_planning_time: 0.6
+    use_final_approach_orientation: false
+controller_server:
+  controller_frequency: 20.0
+  min_x_velocity_threshold: 0.001
+  min_y_velocity_threshold: 0.001
+  min_theta_velocity_threshold: 0.001
+  failure_tolerance: 0.4
+  progress_checker_plugin: progress
+  progress:
+    plugin: nav2_controller::PoseProgressChecker
+    required_movement_radius: 0.08
+    required_movement_angle: 0.10
+    movement_time_allowance: 12.0
+  goal_checker_plugins: [goal]
+  goal:
+    plugin: nav2_controller::SimpleGoalChecker
+    xy_goal_tolerance: 0.08
+    yaw_goal_tolerance: 0.075
+    stateful: false
+  controller_plugins: [FollowPath]
+  FollowPath:
+    plugin: nav2_mppi_controller::MPPIController
+    motion_model: Omni
+    time_steps: 40
+    model_dt: 0.05
+    batch_size: 750
+    iteration_count: 1
+    vx_std: 0.16
+    vy_std: 0.16
+    wz_std: 0.35
+    transform_tolerance: 0.25
+    prune_distance: 1.8
+    temperature: 0.3
+    gamma: 0.015
+    visualize: false
+    critics: [ConstraintCritic, CostCritic, GoalCritic, GoalAngleCritic, PathAlignCritic, PathFollowCritic]
+    CostCritic:
+      cost_weight: 3.8
+      critical_cost: 300.0
+      collision_cost: 1000000.0
+    GoalCritic:
+      cost_weight: 5.0
+      threshold_to_consider: 0.65
+    GoalAngleCritic:
+      cost_weight: 4.0
+      threshold_to_consider: 0.40
+    PathAlignCritic:
+      cost_weight: 14.0
+      threshold_to_consider: 0.35
+      use_path_orientations: false
+    PathFollowCritic:
+      cost_weight: 6.0
+      threshold_to_consider: 0.40
+      offset_from_furthest: 5
+
+costmap:
+  robot_base_frame: base_link
+  resolution: 0.05
+  transform_tolerance: 0.35
+  rolling_window: true
+  update_frequency: 10.0
+  publish_frequency: 5.0
+  always_send_full_costmap: true
+  plugins: [obstacle_layer, inflation_layer]
+  obstacle_layer:
+    plugin: nav2_costmap_2d::ObstacleLayer
+    observation_sources: hits rays
+    hits:
+      topic: /perception/obstacles
+      data_type: PointCloud2
+      min_obstacle_height: -1.0
+      max_obstacle_height: 2.0
+      obstacle_max_range: 7.0
+      clearing: false
+      marking: true
+    rays:
+      topic: /perception/clearing
+      data_type: PointCloud2
+      min_obstacle_height: -1.0
+      max_obstacle_height: 2.0
+      raytrace_max_range: 8.0
+      clearing: true
+      marking: false
+  inflation_layer:
+    plugin: nav2_costmap_2d::InflationLayer
+    cost_scaling_factor: 5.0
+    inflation_radius: 0.65
+
+collision_monitor:
+  base_frame_id: base_link
+  odom_frame_id: odom
+  cmd_vel_in_topic: /nav/limited
+  cmd_vel_out_topic: /cmd_vel
+  source_timeout: 0.30
+  transform_tolerance: 0.20
+  base_shift_correction: false
+  stop_pub_timeout: 60.0
+  polygons: [Stop, Slow]
+  Stop:
+    type: circle
+    action_type: stop
+    max_points: 0
+    visualize: true
+    polygon_pub_topic: /safety/stop_zone
+  Slow:
+    type: circle
+    action_type: slowdown
+    max_points: 1
+    slowdown_ratio: 0.35
+    visualize: false
+  observation_sources: [cloud]
+  cloud:
+    type: pointcloud
+    topic: /perception/near_obstacles
+    min_height: -1.0
+    max_height: 2.0
+    enabled: true

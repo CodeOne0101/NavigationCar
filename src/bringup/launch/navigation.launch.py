@@ -1,0 +1,179 @@
+"""统一建图、先验、里程计、在线 SLAM 启动入口。"""
+import math
+import os
+from pathlib import Path
+
+import numpy as np
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, LogInfo
+from launch.logging import launch_config
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def share(package, name):
+    return str(Path(get_package_share_directory(package)) / name)
+
+
+def rotation(rpy):
+    cr, cp, cy = map(math.cos, rpy)
+    sr, sp, sy = map(math.sin, rpy)
+    return np.array([[cy*cp, cy*sp*sr-sy*cr, cy*sp*cr+sy*sr],
+                     [sy*cp, sy*sp*sr+cy*cr, sy*sp*cr-cy*sr],
+                     [-sp, cp*sr, cp*cr]])
+
+
+def nav_params(mode, cfg, sim):
+    # Nav2 的两个代价地图节点分别位于各自命名空间，使用同一份车体尺寸。
+    nav = yaml.safe_load(Path(share('nav2_config', 'config/nav2.yaml')).read_text())
+    radius = math.hypot(cfg['half_length'], cfg['half_width'])
+    common = nav.pop('costmap')
+    common.update(robot_radius=radius, use_sim_time=sim)
+    common['inflation_layer']['inflation_radius'] = max(0.65, radius + cfg['slow_margin'])
+    local = dict(common, global_frame='odom', width=5, height=5)
+    world = dict(common, global_frame='odom', width=16, height=16, track_unknown_space=True)
+    if mode != 'odom':
+        world.update(global_frame='map', rolling_window=False,
+                     plugins=['static_layer'] + common['plugins'],
+                     static_layer={'plugin': 'nav2_costmap_2d::StaticLayer',
+                                   'map_subscribe_transient_local': True, 'map_topic': '/map'})
+    speed = cfg['max_speed']
+    nav['controller_server']['FollowPath'].update(
+        vx_max=speed, vx_min=-speed, vy_max=speed, wz_max=cfg['max_yaw_rate'])
+    collision = nav['collision_monitor']
+    collision['Stop']['radius'] = radius + cfg['stop_margin']
+    collision['Slow']['radius'] = radius + cfg['slow_margin']
+    result = {name: {'ros__parameters': dict(values, use_sim_time=sim)}
+              for name, values in nav.items()}
+    for name, values in [('local_costmap', local), ('global_costmap', world)]:
+        result[name] = {name: {'ros__parameters': values}}
+    # 展开 YAML 别名以兼容 Humble 的参数解析器。
+
+    class Dumper(yaml.SafeDumper):
+        def ignore_aliases(self, data):
+            return True
+    path = Path(launch_config.log_dir) / 'nav2.yaml'
+    path.write_text(yaml.dump(result, Dumper=Dumper, sort_keys=False))
+    return str(path)
+
+
+def setup(context):
+    def arg(name):
+        return LaunchConfiguration(name).perform(context)
+
+    mode, source, port = arg('mode'), arg('input'), arg('port')
+    sim = arg('use_sim_time') == 'true'
+    cfg_file = Path(arg('vehicle')).expanduser().resolve()
+    cfg = yaml.safe_load(cfg_file.read_text())
+    for key in ('base_height', 'half_length', 'half_width', 'min_height', 'max_height',
+                'max_speed', 'max_yaw_rate', 'corner_speed', 'stop_margin', 'slow_margin'):
+        cfg[key] = float(cfg[key])
+        if not math.isfinite(cfg[key]) or cfg[key] <= 0:
+            raise ValueError(f'车辆参数 {key} 应为正数')
+    if not (cfg['min_height'] < cfg['max_height'] and cfg['stop_margin'] < cfg['slow_margin']
+            and cfg['corner_speed'] <= cfg['max_speed']
+            and math.hypot(cfg['half_length'], cfg['half_width']) + cfg['slow_margin'] <= 1.4):
+        raise ValueError('检查车体、障碍物高度、弯道速度与近场半径，近场观测上限 1.4 m')
+    if port and (sim or source != 'live' or cfg['calibrated'] is not True):
+        raise ValueError('串口输出仅用于已标定的实车和实时传感器，回放请留空 port')
+    if mode == 'mapping' and arg('route'):
+        raise ValueError('mapping 模式仅支持手推或键盘建图，自动路线请使用 slam 模式')
+    site = Path(arg('site')).expanduser().resolve()
+    if mode == 'prior' and not all((site / name).is_file() for name in
+                                   ['map.yaml', 'map.pgm', 'global_map.pcd']):
+        raise ValueError(f'缺少先验地图文件，请核对 {site}')
+    if mode in ('slam', 'mapping') and site.exists():
+        raise ValueError(f'{site} 已存在，请指定一个新地图目录，以免覆盖原图')
+    route = str(Path(arg('route')).expanduser().resolve()) if arg('route') else ''
+    if route and not Path(route).is_file():
+        raise ValueError(f'找不到路线 {route}')
+
+    actions = [LogInfo(msg=f'模式 {mode}，输入 {source}，USB {port or "关闭"}')]
+    if cfg['calibrated'] is not True:
+        actions.append(LogInfo(msg='车辆使用示例外参。建图前请核对安装高度、角度和车体尺寸。'))
+
+    def node(pkg, exe, params=None, files=(), **kwargs):
+        actions.append(Node(package=pkg, executable=exe, output='screen',
+                            parameters=[*files, dict(params or {}, use_sim_time=sim)], **kwargs))
+
+    xyz, rpy, offset = (np.array(cfg[k], dtype=float) for k in
+                        ['lidar_xyz', 'lidar_rpy', 'lidar_in_imu'])
+    if not all(v.shape == (3, ) and np.isfinite(v).all() for v in (xyz, rpy, offset)):
+        raise ValueError('雷达安装外参必须是三个有限数值')
+    rot = rotation(rpy)
+    imu_xyz = xyz - rot @ offset
+    for frame, position in [('mid360_frame', xyz), ('imu_link', imu_xyz)]:
+        args = ['--frame-id', 'base_link', '--child-frame-id', frame]
+        for key, v in zip(['x', 'y', 'z', 'roll', 'pitch', 'yaw'], [*position, *rpy]):
+            args += ['--' + key, str(v)]
+        node('tf2_ros', 'static_transform_publisher', name='tf_' + frame, arguments=args)
+
+    if source == 'live':
+        node('livox_ros_driver2', 'livox_ros_driver2_node',
+             {'xfer_format': 1, 'multi_topic': 0, 'data_src': 0, 'publish_freq': 10.0,
+              'output_data_type': 0, 'frame_id': 'mid360_frame',
+              'user_config_path': str(Path(arg('lidar')).resolve())},
+             name='livox_lidar_publisher')
+    if source in ('live', 'raw'):
+        node('sensors', 'mid360_adapter')
+    if source != 'processed':
+        node('dalio', 'odometry',
+             {'mapping.base_to_imu_T': imu_xyz.tolist(), 'mapping.base_to_imu_R': rot.ravel().tolist(),
+              'mapping.extrinsic_T': offset.tolist(), 'mapping.extrinsic_R': np.eye(3).ravel().tolist()},
+             [share('dalio', 'config/mid360.yaml')])
+    shape = {k: cfg[k] for k in ['half_length', 'half_width', 'min_height', 'max_height']}
+    if mode in ('mapping', 'slam'):
+        grid = dict(shape, base_height=cfg['base_height'], lidar_x=float(xyz[0]),
+                    lidar_y=float(xyz[1]), lidar_z=float(xyz[2]))
+        node('mapping', 'mapping', {'output': str(site), 'sensors_file': str(cfg_file), 'grid': grid},
+             [share('mapping', 'config/mapping.yaml')], sigterm_timeout='30')
+    if mode == 'prior':
+        pose = dict(zip(['x', 'y', 'z', 'yaw'], map(float, cfg['initial_pose'])))
+        node('localization', 'localizer',
+             {'map_file': str(site / 'global_map.pcd'), 'initial_pose': pose,
+              'publish_prior': arg('rviz') == 'true'}, [share('localization', 'config/localization.yaml')])
+
+    # 键盘与导航共享近场保护。纯建图不启动规划器、控制器或地图服务器。
+    node('cloud_filter', 'cloud_filter', dict(shape, require_near_field=True),
+         [share('cloud_filter', 'config/filter.yaml')])
+    params = nav_params(mode, cfg, sim)
+    managed = ['collision_monitor']
+    if mode == 'prior':
+        node('nav2_map_server', 'map_server', {'yaml_filename': str(site / 'map.yaml')})
+        managed.insert(0, 'map_server')
+    node('nav2_collision_monitor', 'collision_monitor', files=[params])
+    if mode != 'mapping':
+        managed.extend(['planner_server', 'controller_server'])
+        node('nav2_planner', 'planner_server', files=[params])
+        node('nav2_controller', 'controller_server', files=[params],
+             remappings=[('cmd_vel', '/nav/velocity')])
+    node('nav2_lifecycle_manager', 'lifecycle_manager',
+         {'autostart': True, 'node_names': managed}, name='navigation_lifecycle')
+    limits = {k: cfg[k] for k in ['max_speed', 'max_yaw_rate']}
+    if port:
+        node('usb_bridge', 'usb_bridge', dict(limits, port=port))
+    node('mission', 'mission', dict(limits, mode=mode, route=route, hardware=bool(port),
+         corner_speed=cfg['corner_speed'], run_dir=str(Path(arg('runs')).resolve())))
+    if arg('rviz') == 'true':
+        node('rviz2', 'rviz2', arguments=['-d', share('bringup', 'rviz/navigation.rviz'),
+                                          '-f', 'odom' if mode == 'odom' else 'map'])
+    return actions
+
+
+def generate_launch_description():
+    root = Path(os.environ.get('NAV_WS', os.getcwd()))
+    return LaunchDescription([
+        DeclareLaunchArgument('mode', default_value='mapping', choices=['mapping', 'prior', 'odom', 'slam']),
+        DeclareLaunchArgument('input', default_value='live', choices=['live', 'raw', 'sensors', 'processed']),
+        DeclareLaunchArgument('port', default_value='', description='留空时不打开任何串口'),
+        DeclareLaunchArgument('route', default_value=''),
+        DeclareLaunchArgument('site', default_value=str(root/'maps/site_01')),
+        DeclareLaunchArgument('runs', default_value=str(root/'output/runs')),
+        DeclareLaunchArgument('vehicle', default_value=share('bringup', 'config/vehicle.yaml')),
+        DeclareLaunchArgument('lidar', default_value=share('sensors', 'config/mid360.json')),
+        DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false']),
+        OpaqueFunction(function=setup),
+    ])

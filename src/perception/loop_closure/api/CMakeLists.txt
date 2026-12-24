@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(loop_closure_api)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 3.4 REQUIRED NO_MODULE)
+install(DIRECTORY include/ DESTINATION include)
+ament_export_include_directories(include)
+ament_export_dependencies(Eigen3)
+ament_package()

@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.16)
+project(cloud_registration)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 3.4 REQUIRED NO_MODULE)
+find_package(small_gicp CONFIG REQUIRED)
+add_library(${PROJECT_NAME} SHARED src/small_gicp.cpp)
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+target_include_directories(${PROJECT_NAME} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(${PROJECT_NAME} PUBLIC Eigen3::Eigen PRIVATE small_gicp::small_gicp)
+# observation.hpp 使用消息头，几何配准实现无需链接 ROS 运行库。
+set(observation_dependencies geometry_msgs nav_msgs sensor_msgs)
+foreach(dep IN LISTS observation_dependencies)
+  find_package(${dep} REQUIRED)
+  target_link_libraries(${PROJECT_NAME} INTERFACE ${dep}::${dep}__rosidl_generator_cpp)
+endforeach()
+install(TARGETS ${PROJECT_NAME} EXPORT registration_targets LIBRARY DESTINATION lib)
+install(DIRECTORY include/ DESTINATION include)
+ament_export_targets(registration_targets HAS_LIBRARY_TARGET)
+ament_export_dependencies(Eigen3 ${observation_dependencies})
+ament_package()

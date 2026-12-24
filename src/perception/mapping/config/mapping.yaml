@@ -1,0 +1,43 @@
+/**:
+  ros__parameters:
+    keyframe:
+      min_distance_m: 0.50
+      min_angle_rad: 0.15
+      min_interval_sec: 0.15
+      leaf_m: 0.10
+      limit: 10000
+    detector:
+      exclude_recent: 20
+      candidates: 3
+      max_distance: 0.35
+      radius_m: 40.0
+      sensor_height_m: 0.0
+    loop:
+      neighbors: 6
+      min_interval_sec: 0.5
+      max_candidates: 2
+      leaf_m: 0.15
+      correspondence_m: 2.0
+      overlap_m: 0.60
+      min_overlap: 0.55
+      max_mse: 0.30
+      min_points: 500
+      max_iterations: 60
+      threads: 2
+      max_correction_m: 3.0
+      max_rotation_rad: 0.70
+    graph:
+      odom_rotation: 0.08
+      odom_translation: 0.15
+      prior_rotation: 0.01
+      prior_translation: 0.01
+      loop_sigma: 0.15
+      fitness_scale: 2.0
+    map:
+      leaf_m: 0.05
+      z_min: -20.0
+      z_max: 20.0
+      publish_period_sec: 1.0
+    grid:
+      resolution: 0.05
+      radius: 12.0

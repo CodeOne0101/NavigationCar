@@ -1,0 +1,36 @@
+/**:
+  ros__parameters:
+    submap_sec: 0.8
+    match_period_sec: 0.5
+    max_age_sec: 1.5
+    required_matches: 2
+    # 默认仅使用已知起点。双面 CAD 场地通过仿真平台配置启用附近候选。
+    initial_search_m: 0.0
+    radius_m: 20.0
+    reindex_distance_m: 1.5
+    registration:
+      leaf_m: 0.20
+      correspondence_m: 2.0
+      overlap_m: 0.60
+      min_overlap: 0.35
+      max_mse: 0.50
+      min_points: 300
+      max_iterations: 40
+      threads: 2
+    # 限制的是匹配对当前机体位姿的修正，与点云裁剪半径无关。
+    correction:
+      xy_m: 2.0
+      initial_z_m: 2.0
+      z_m: 0.60
+      yaw_rad: 0.70
+      tilt_rad: 0.30
+    consistency:
+      xy_m: 0.25
+      z_m: 0.15
+      yaw_rad: 0.12
+      tilt_rad: 0.10
+    smoothing:
+      alpha: 0.30
+      xy_step_m: 0.12
+      z_step_m: 0.05
+      rotation_step_rad: 0.05

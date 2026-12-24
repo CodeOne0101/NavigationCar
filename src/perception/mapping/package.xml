@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>mapping</name>
+  <version>0.1.0</version>
+  <description>同步观测的 Scan Context 几何验证与 iSAM2 建图</description>
+  <maintainer email="maintainer@example.com">Navigation</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>eigen</depend>
+  <depend>small_gicp</depend>
+  <depend>gtsam</depend>
+  <depend>yaml-cpp</depend>
+  <depend>openssl</depend>
+  <depend>rclcpp</depend>
+  <depend>nav_interfaces</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>pluginlib</depend>
+  <depend>loop_closure_api</depend>
+  <depend>cloud_registration</depend>
+  <depend>std_srvs</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>scan_context</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
