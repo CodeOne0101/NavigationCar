@@ -20,6 +20,8 @@ static void SystemClock_Config(void)
 }
 static void Watchdog_Init(void)
 {
+    /* Freeze IWDG when halted by a debugger; runtime protection stays active. */
+    DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;
     /* Independent watchdog, approximately 0.5 s at nominal 32 kHz LSI. */
     IWDG->KR = 0x5555; IWDG->PR = 3; IWDG->RLR = 499;
     IWDG->KR = 0xaaaa; IWDG->KR = 0xcccc;

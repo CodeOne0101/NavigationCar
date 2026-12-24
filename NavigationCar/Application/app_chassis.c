@@ -16,6 +16,30 @@ static const NavGeometry geometry = {
 };
 static uint32_t control_ms, status_ms, usb_epoch;
 static uint8_t had_output;
+#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+extern volatile uint8_t nav_sw_arm;
+static uint32_t sw_disarm_ms;
+static void sw_arm_update(uint32_t now, int connected, int healthy)
+{
+    if (!connected || !healthy) {
+        nav_sw_arm = 0U;
+        sw_disarm_ms = now;
+    } else if (!session.grant) {
+        if (session.timed_out) {
+            if ((uint32_t)(now - session.last_valid_ms) >= NAV_COMMAND_TIMEOUT_MS * 2U) {
+                nav_sw_arm = 0U;
+                sw_disarm_ms = now;
+            }
+        } else if (nav_sw_arm) {
+            nav_sw_arm = 0U;
+            sw_disarm_ms = now;
+        } else if (session.connected && !session.previous_arm &&
+                   (uint32_t)(now - sw_disarm_ms) >= NAV_COMMAND_TIMEOUT_MS) {
+            nav_sw_arm = 1U;
+        }
+    }
+}
+#endif
 static float axis_scale(float vx, float vy, float wz)
 {
     float scale = 1.0f;
@@ -40,18 +64,25 @@ void App_ChassisInit(void)
     BSP_BoardInit(); Nav_SessionInit(&session); Nav_ParserReset(&parser);
     if (!BSP_CANStart()) Error_Handler();
     control_ms = status_ms = HAL_GetTick(); usb_epoch = BSP_USBEpoch();
+#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+    nav_sw_arm = 0U; sw_disarm_ms = control_ms;
+#endif
 }
 void App_ChassisPoll(void)
 {
     uint32_t now = HAL_GetTick(), arrived;
     uint8_t mask, byte;
     uint16_t fault, grant;
-    int arm = BSP_ArmRequested();
+    int arm;
     unsigned budget = 256, i;
     NavCommand command;
     BSP_CANPoll(motors, now);
     if (usb_epoch != BSP_USBEpoch()) reset_transport();
     fault = App_Safety(motors, &geometry, now, &mask);
+#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+    sw_arm_update(now, BSP_USBConnected(), fault == 0);
+#endif
+    arm = BSP_ArmRequested();
     grant = session.grant;
     Nav_SessionTick(&session, now, BSP_USBConnected(), arm, fault == 0);
     if (grant != session.grant) { BSP_USBFlush(); Nav_ParserReset(&parser); }

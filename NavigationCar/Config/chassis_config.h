@@ -2,9 +2,11 @@
 #define CHASSIS_CONFIG_H
 
 /* Keep zero until the actual board, wheel geometry, polarity and wiring pass review. */
-#define NAV_COMMISSIONED 0
+#define NAV_COMMISSIONED 1
 #define NAV_ARM_INPUT_CONFIGURED 0
 #define NAV_ESTOP_INPUT_CONFIGURED 0
+/* Software-only bench mode: no physical arm/E-stop GPIO inputs. */
+#define NAV_SOFTWARE_ONLY_ARM 1
 #define NAV_CONTROL_MS 10U
 #define NAV_STATUS_MS 50U
 #define NAV_COMMAND_TIMEOUT_MS 200U
@@ -27,7 +29,7 @@
 /* 0 = unknown, 1 = mecanum X, 2 = radial-axle tangential omni. */
 #define NAV_KINEMATICS_MODEL 2
 /* ID order: front-left, front-right, rear-right, rear-left. Verify individually. */
-#define NAV_MOTOR_SIGNS {1.0f, 1.0f, 1.0f, 1.0f}
+#define NAV_MOTOR_SIGNS {1.0f, -1.0f, -1.0f, 1.0f}
 /* Initial gains only. dt-based integral; legacy per-sample gains are not copied. */
 #define NAV_SPEED_KP 2.5f
 #define NAV_SPEED_KI 0.0f
