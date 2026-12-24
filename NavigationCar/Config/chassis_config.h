@@ -30,11 +30,13 @@
 #define NAV_KINEMATICS_MODEL 2
 /* ID order: front-left, front-right, rear-right, rear-left. Verify individually. */
 #define NAV_MOTOR_SIGNS {1.0f, -1.0f, -1.0f, 1.0f}
-/* Initial gains only. dt-based integral; legacy per-sample gains are not copied. */
+/* Motor-control-1 uses discrete gains at a 20 ms sample period. */
+#define NAV_REFERENCE_PID_DT_S 0.020f
 #define NAV_SPEED_KP 2.5f
-#define NAV_SPEED_KI 0.0f
-#define NAV_SPEED_KD 0.0f
+#define NAV_SPEED_KI (0.5f / NAV_REFERENCE_PID_DT_S)
+#define NAV_SPEED_KD (1.0f * NAV_REFERENCE_PID_DT_S)
+/* Keep the commissioning current cap; the reference cap was 16000. */
 #define NAV_MAX_CURRENT 3000.0f
-#define NAV_MAX_INTEGRAL 1000.0f
+#define NAV_MAX_INTEGRAL (0.5f * 5000.0f)
 /* USB FS: PA11 D-, PA12 D+, no VBUS sensing. Confirm against the actual board. */
 #endif
