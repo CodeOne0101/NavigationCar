@@ -134,5 +134,13 @@ unsigned run_tests(void)
     CHECK(Nav_PIDStep(&pid,-100000,0,0.01f) == -NAV_MAX_CURRENT);
     Nav_PIDReset(&pid); CHECK(!pid.initialized && pid.integral == 0);
     CHECK(Nav_PIDStep(&pid,0,0,0.01f) == 0);
+    /* At 20 ms the unsaturated updates match the reference discrete gains. */
+    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.02f),400.0f));
+    CHECK(close_to(Nav_PIDStep(&pid,80,0,0.02f),270.0f));
+    Nav_PIDReset(&pid);
+    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.01f),275.0f));
+    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.01f),300.0f));
+    CHECK(!close_to(NAV_SPEED_KI,0.0f) && !close_to(NAV_SPEED_KD,0.0f));
+    CHECK(close_to(NAV_MAX_INTEGRAL,2500.0f));
     return 0;
 }
