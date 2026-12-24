@@ -7,12 +7,14 @@ cloud_filter:
     max_age_s: 0.30
     ground:
       min_radius: 0.35
-      max_radius: 6.0
-      # 地面拟合格小于输出体素，近墙时减少墙脚与地面落在同一格的概率。
-      cell_size: 0.03
+      # 只限制地面拟合范围，避开远处墙脚杂点。障碍物仍使用整帧回波。
+      max_radius: 5.0
+      # 合并密集的墙脚回波，格内高度跨度过大的格子不参与地面拟合。
+      # 仅影响拟合采样，近场防撞仍检查原始回波，障碍输出体素仍为 6 cm。
+      cell_size: 0.10
       max_cell_span: 0.08
       max_slope: 0.60
-      tolerance: 0.028
+      tolerance: 0.040
       min_cells: 30
       smoothing_s: 0.15
       hold_s: 0.25

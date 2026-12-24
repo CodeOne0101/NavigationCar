@@ -246,6 +246,7 @@ private:
         std::minstd_rand sequence(47);
         auto sample = [&]() -> const Vec& { return candidates_[sequence() % size]; };
         Vec best = Vec::Zero();
+        const auto min_score = std::max<int64_t>(config_.min_cells, (size + 3) / 4);
         int max_score = 0;
         float best_support = 0;
         // 根据当前一致率估算 RANSAC 采样预算。最低 1/4 内点时取三点的
@@ -274,7 +275,7 @@ private:
             }
             max_score = std::max(max_score, score);
             // 先过格数和比例硬门限，再按截断残差择优，避免稍多的墙脚点拉歪整面。
-            if (score >= config_.min_cells && score * 4 >= size && support > best_support) {
+            if (score >= min_score && support > best_support) {
                 best_support = support;
                 best = model;
                 const double p = static_cast<double>(score) / size;
@@ -283,7 +284,8 @@ private:
             }
         }
         if (best_support <= 0) {
-            reason_ = "地面一致性不足，评分 " + std::to_string(max_score) + "/" + std::to_string(size);
+            reason_ = "地面一致性不足，评分 " + std::to_string(max_score) + "/" + std::to_string(size)
+                    + "，最低要求 " + std::to_string(min_score);
             return false;
         }
 

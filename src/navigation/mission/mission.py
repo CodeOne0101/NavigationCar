@@ -90,8 +90,11 @@ class Mission(Node):
         self.speed = param('max_speed', 0.30)
         self.corner = param('corner_speed', 0.16)
         self.max_w = param('max_yaw_rate', 0.50)
+        self.keyboard_speed = param('keyboard_max_speed', self.speed)
+        self.keyboard_w = param('keyboard_max_yaw_rate', self.max_w)
         self.active = False
         self.manual = False
+        self.ground_wait = None
         self.ticket = 0
         self.goal_handle = self.log = None
         self.messages = {}
@@ -144,7 +147,22 @@ class Mission(Node):
         elif key == '/localization/status' and msg.state != msg.CONFIRMED:
             self.finish('先验定位失效 ' + msg.reason)
         elif key == '/perception/obstacle_status' and not msg.valid:
-            self.finish('障碍观测失效 ' + msg.reason)
+            if self.manual and self.ground_unstable(msg):
+                self.hold_keyboard()
+            else:
+                self.finish('障碍观测失效 ' + msg.reason)
+
+    @staticmethod
+    def ground_unstable(msg):
+        # 只给地面拟合短时波动留出重测时间，断流、配对失败等仍立即撤权。
+        return not msg.valid and msg.reason.startswith('地面')
+
+    def hold_keyboard(self):
+        if self.ground_wait is None:
+            self.ground_wait = monotonic()
+            self.last_cmd = 0.
+            self.velocity = Twist()
+            self.limited.publish(Twist())
 
     def age(self, stamp):
         return (self.get_clock().now().nanoseconds - Time.from_msg(stamp).nanoseconds)*1e-9
@@ -165,7 +183,8 @@ class Mission(Node):
         perception = self.reading('/perception/obstacle_status', 0.30)
         if odom.state != odom.TRACKING or not -0.05 <= self.age(odom.last_valid_stamp) <= 0.25:
             raise ValueError('里程计未稳定 ' + odom.reason)
-        if not perception.valid or not -0.05 <= self.age(perception.sample_stamp) <= 0.30:
+        if (not -0.05 <= self.age(perception.sample_stamp) <= 0.30 or
+                (not perception.valid and not (manual and self.ground_unstable(perception)))):
             raise ValueError('雷达观测失效，' + (perception.reason or '采样超时'))
         self.clearance = perception.clearance
         if self.mode == 'prior':
@@ -175,7 +194,7 @@ class Mission(Node):
         if self.hardware:
             self.board = self.reading('/chassis/status', 0.20)
             if not self.authorized(self.board):
-                raise ValueError(f'请检查实体使能、急停和电机，重新使能。mode={self.board.mode} '
+                raise ValueError(f'底盘尚未授权，请检查电机反馈、保护状态和使能配置。mode={self.board.mode} '
                                  f'grant={self.board.grant} motors={self.board.motors:#04x} '
                                  f'fault={self.board.fault:#06x}')
         if manual:
@@ -184,7 +203,7 @@ class Mission(Node):
                 raise ValueError('键盘已断开')
             if keyboards > 1:
                 raise ValueError('请只保留一个键盘控制终端')
-            return
+            return perception.valid
         self.grid = self.reading('/global_costmap/costmap', 0.8)
         if self.grid.header.frame_id != self.frame or self.grid.info.resolution <= 0:
             raise ValueError('全局代价地图坐标或分辨率不符')
@@ -236,13 +255,14 @@ class Mission(Node):
             raise ValueError('已有任务，请先取消当前任务')
         self.check(manual)
         if self.hardware and self.board.flags & 2:
-            raise ValueError('上一次控制尚未释放，请先关闭再打开实体使能')
+            raise ValueError('上一次控制尚未释放，请等待新的底盘授权号后再试')
         self.grant = self.board.grant if self.hardware else 0
 
     def start_manual(self, request, response):
         if self.active and not self.manual:
             self.finish('键盘请求接管')
-            response.message = '导航已取消。请确认车已停稳，实车重新使能后再按回车'
+            wait = '并等待底盘重新授权' if self.hardware else ''
+            response.message = f'导航已取消。请确认车已停稳{wait}后再按回车'
             return response
         try:
             self.get_grant(manual=True)
@@ -250,6 +270,7 @@ class Mission(Node):
             response.message = str(exc)
             return response
         self.active = self.manual = True
+        self.ground_wait = None
         self.phase = 'arming'
         self.started = self.last_key = monotonic()
         self.last_cmd = 0.
@@ -272,6 +293,8 @@ class Mission(Node):
             return
         self.key_stamp = stamp
         self.last_key = monotonic()
+        if self.ground_wait is not None:
+            return
         self.last_cmd = self.last_key - max(0., self.age(msg.header.stamp))
         self.velocity = v
 
@@ -545,11 +568,11 @@ class Mission(Node):
             dot = (after.x-target.x)*(target.x-before.x)+(after.y-target.y)*(target.y-before.y)
             if dot < .92*distance(before, target)*distance(target, after):
                 limit = self.corner
-        return self.limit_velocity(limit)
+        return self.limit_velocity(limit, self.max_w)
 
-    def limit_velocity(self, limit):
+    def limit_velocity(self, limit, yaw_limit):
         v = self.velocity
-        scale = max(1., hypot(v.linear.x, v.linear.y)/limit, abs(v.angular.z)/self.max_w)
+        scale = max(1., hypot(v.linear.x, v.linear.y)/limit, abs(v.angular.z)/yaw_limit)
         result = Twist()
         result.linear.x, result.linear.y = v.linear.x/scale, v.linear.y/scale
         result.angular.z = v.angular.z/scale
@@ -559,12 +582,27 @@ class Mission(Node):
         if not self.active:
             return
         try:
-            self.check(self.manual)
+            observed = self.check(self.manual)
         except (ValueError, TransformException) as exc:
             self.finish(str(exc))
             return
         now = monotonic()
         cmd = Twist()
+        if self.manual:
+            if not observed:
+                self.hold_keyboard()
+            if self.ground_wait is not None:
+                if now - self.ground_wait >= .25:
+                    reason = self.messages['/perception/obstacle_status'][0].reason or '观测恢复超时'
+                    self.finish(f'地面观测失效已达 0.25 秒，{reason}')
+                    return
+                # 暂停时不发起握手，已握手则下方按原周期发零速。
+                if not observed and self.phase == 'arming':
+                    return
+                if observed:
+                    self.ground_wait = None
+                    self.key_stamp = self.get_clock().now().nanoseconds
+                    self.last_cmd = 0.
         if self.hardware:
             if self.board.grant != self.grant or (self.phase != 'arming' and not self.board.ready):
                 self.finish('底盘授权已失效')
@@ -584,8 +622,8 @@ class Mission(Node):
             if now-self.last_key > .25:
                 self.finish('键盘输入断开')
                 return
-            if now-self.last_cmd < .15:
-                cmd = self.limit_velocity(self.speed)
+            if observed and now-self.last_cmd < .15:
+                cmd = self.limit_velocity(self.keyboard_speed, self.keyboard_w)
             self.limited.publish(cmd)
             return
         if now-self.last_record >= .10:

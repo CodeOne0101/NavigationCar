@@ -1,12 +1,14 @@
 #ifndef CHASSIS_CONFIG_H
 #define CHASSIS_CONFIG_H
 
-/* Keep zero until the actual board, wheel geometry, polarity and wiring pass review. */
+/* 当前为架空联调配置。只读检查时设 NAV_COMMISSIONED=0，禁止授权。 */
 #define NAV_COMMISSIONED 1
 #define NAV_ARM_INPUT_CONFIGURED 0
 #define NAV_ESTOP_INPUT_CONFIGURED 0
 /* Software-only bench mode: no physical arm/E-stop GPIO inputs. */
 #define NAV_SOFTWARE_ONLY_ARM 1
+#define NAV_SW_ARM_ACTIVE (NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && \
+                           !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED)
 #define NAV_CONTROL_MS 10U
 #define NAV_STATUS_MS 50U
 #define NAV_COMMAND_TIMEOUT_MS 200U

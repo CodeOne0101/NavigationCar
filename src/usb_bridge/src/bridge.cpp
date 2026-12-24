@@ -106,11 +106,15 @@ class Bridge final : public rclcpp::Node {
     return fd_ >= 0 && ::write(fd_, f.data(), f.size()) == ssize_t(f.size());
   }
 
+  void sendRelease() {
+    send(usb::command(++seq_, blocked_, false));
+    next_tx_ = Clock::now() + 200ms;
+  }
+
   void release(const char* reason) {
     if (!grant_) return;
     blocked_ = grant_;
-    if (status_.grant == grant_ && status_.mode == 2)
-      send(usb::command(++seq_, grant_, false));
+    if (status_.grant == grant_ && status_.mode == 2) sendRelease();
     grant_ = 0;
     ready_ = false;
     sent_.clear();
@@ -123,9 +127,11 @@ class Bridge final : public rclcpp::Node {
     if (last_state_ != Time{} && !usb::newer(s.seq, status_.seq)) return;
     last_state_ = t;
     status_ = s;
-    if (!s.grant) blocked_ = 0;
     if (grant_ && (!valid(s) || s.grant != grant_ || (ready_ && !(s.flags & 2))))
       release("控制权变化或底盘异常");
+    // 首轮握手和释放帧都丢失时，C 板还未启动指令看门狗。只补发旧号的零速释放帧。
+    if (s.grant != blocked_) blocked_ = 0;
+    if (blocked_ && !grant_ && valid(s) && !(s.flags & 2) && t >= next_tx_) sendRelease();
     if (grant_ && (s.flags & 2)) {
       // 仅承认本次会话实际发过、尚未确认的序号。首个确认之前所有包均为零速。
       auto ack = std::find(sent_.begin(), sent_.end(), s.ack);

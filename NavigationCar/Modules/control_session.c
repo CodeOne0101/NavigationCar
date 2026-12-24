@@ -15,7 +15,7 @@ void Nav_SessionTick(NavSession *s, uint32_t now, int connected, int arm, int he
         s->timed_out = 1;
         Nav_Revoke(s);
     }
-    /* A rising physical arm edge is required after boot, reconnect or any fault. */
+    /* 实体输入和台架软件使能均须产生新的上升沿。 */
     if (connected && s->connected && healthy && arm && !s->previous_arm && !s->grant && !s->timed_out) {
         if (++s->counter == 0U) ++s->counter;
         s->grant = s->counter;

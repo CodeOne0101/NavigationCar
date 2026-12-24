@@ -17,6 +17,10 @@ from std_srvs.srv import Trigger
 from teleop_twist_keyboard import moveBindings
 
 
+LINEAR_SPEED = 0.80
+YAW_RATE = 1.50
+
+
 def main():
     if not sys.stdin.isatty():
         sys.exit('请在交互式终端中运行键盘控制')
@@ -29,16 +33,17 @@ def main():
     node.create_subscription(String, '/mission/status', lambda msg: print(msg.data), 1)
     print('回车申请键盘控制，导航中首次回车只取消导航。等待“键盘已就绪”后再操作。')
     print('i / , 前进后退   J / L 左右移   j / l 左右转   U O M > 斜移   u o m . 边走边转')
-    print('大写键按住 Shift。按住方向键连续点动，空格停，q 或 Ctrl+C 退出。')
+    print(f'键盘目标为 {LINEAR_SPEED:.2f} m/s、{YAW_RATE:.2f} rad/s，实际输出受限速和防撞约束。')
+    print('大写键按住 Shift。按住上述字母或标点连续点动，空格停，q 或 Ctrl+C 退出。')
 
     def send(key=''):
         x, y, _, w = moveBindings.get(key, (0, 0, 0, 0))
         msg = TwistStamped()
         msg.header.frame_id = 'base_link'
         msg.header.stamp = node.get_clock().now().to_msg()
-        speed = 0.15 / max(1., hypot(x, y))
+        speed = LINEAR_SPEED / max(1., hypot(x, y))
         msg.twist.linear.x, msg.twist.linear.y = speed*x, speed*y
-        msg.twist.angular.z = 0.30*w
+        msg.twist.angular.z = YAW_RATE*w
         pub.publish(msg)
 
     fd = sys.stdin.fileno()

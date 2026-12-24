@@ -1,7 +1,7 @@
 #include "bsp_board.h"
 #include "chassis_config.h"
 #include "main.h"
-#if NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED
+#if NAV_SW_ARM_ACTIVE
 volatile uint8_t nav_sw_arm = 0U;
 #endif
 void BSP_BoardInit(void)
@@ -25,7 +25,7 @@ int BSP_ArmRequested(void)
 {
 #if NAV_ARM_INPUT_CONFIGURED
     return HAL_GPIO_ReadPin(NAV_ARM_PORT, NAV_ARM_PIN) == GPIO_PIN_SET;
-#elif NAV_SOFTWARE_ONLY_ARM
+#elif NAV_SW_ARM_ACTIVE
     return nav_sw_arm != 0U;
 #else
     return 0;
@@ -36,7 +36,7 @@ int BSP_ProtectionActive(void)
 #if NAV_COMMISSIONED && NAV_ARM_INPUT_CONFIGURED && NAV_ESTOP_INPUT_CONFIGURED
     /* Fail-closed: high means a verified, normally-closed safety loop is healthy. */
     return HAL_GPIO_ReadPin(NAV_ESTOP_PORT, NAV_ESTOP_PIN) != GPIO_PIN_SET;
-#elif NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+#elif NAV_SW_ARM_ACTIVE
     /* Software-only bench mode: hardware E-stop GPIO explicitly omitted. */
     return 0;
 #else

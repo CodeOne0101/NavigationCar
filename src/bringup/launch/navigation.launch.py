@@ -67,7 +67,12 @@ def setup(context):
     sim = arg('use_sim_time') == 'true'
     cfg_file = Path(arg('vehicle')).expanduser().resolve()
     cfg = yaml.safe_load(cfg_file.read_text())
+    calibrated = cfg.get('calibrated') is True
+    # 旧的本机配置沿用原有上限，避免更新软件后意外提速。
+    cfg.setdefault('keyboard_max_speed', cfg['max_speed'])
+    cfg.setdefault('keyboard_max_yaw_rate', cfg['max_yaw_rate'])
     for key in ('base_height', 'half_length', 'half_width', 'min_height', 'max_height',
+                'keyboard_max_speed', 'keyboard_max_yaw_rate',
                 'max_speed', 'max_yaw_rate', 'corner_speed', 'stop_margin', 'slow_margin'):
         cfg[key] = float(cfg[key])
         if not math.isfinite(cfg[key]) or cfg[key] <= 0:
@@ -76,8 +81,10 @@ def setup(context):
             and cfg['corner_speed'] <= cfg['max_speed']
             and math.hypot(cfg['half_length'], cfg['half_width']) + cfg['slow_margin'] <= 1.4):
         raise ValueError('检查车体、障碍物高度、弯道速度与近场半径，近场观测上限 1.4 m')
-    if port and (sim or source != 'live' or cfg['calibrated'] is not True):
-        raise ValueError('串口输出仅用于已标定的实车和实时传感器，回放请留空 port')
+    if port and (sim or source != 'live'):
+        raise ValueError('串口输出要求 input:=live 和真实时钟，回放请留空 port')
+    if port and not calibrated:
+        raise ValueError(f'车辆尚未确认标定，USB 未开启。请核对 {cfg_file}，仅调试感知或键盘时请省略 port')
     if mode == 'mapping' and arg('route'):
         raise ValueError('mapping 模式仅支持手推或键盘建图，自动路线请使用 slam 模式')
     site = Path(arg('site')).expanduser().resolve()
@@ -90,9 +97,10 @@ def setup(context):
     if route and not Path(route).is_file():
         raise ValueError(f'找不到路线 {route}')
 
-    actions = [LogInfo(msg=f'模式 {mode}，输入 {source}，USB {port or "关闭"}')]
-    if cfg['calibrated'] is not True:
-        actions.append(LogInfo(msg='车辆使用示例外参。建图前请核对安装高度、角度和车体尺寸。'))
+    actions = [LogInfo(msg=f'模式 {mode}，输入 {source}，USB {port or "关闭"}'),
+               LogInfo(msg=f'车辆配置 {cfg_file}')]
+    if not calibrated:
+        actions.append(LogInfo(msg='车辆尚未确认标定。建图前请核对安装高度、角度和车体尺寸。'))
 
     def node(pkg, exe, params=None, files=(), **kwargs):
         actions.append(Node(package=pkg, executable=exe, output='screen',
@@ -111,29 +119,37 @@ def setup(context):
         node('tf2_ros', 'static_transform_publisher', name='tf_' + frame, arguments=args)
 
     if source == 'live':
+        lidar_file = Path(arg('lidar')).expanduser().resolve()
+        if not lidar_file.is_file():
+            raise ValueError(f'找不到雷达配置 {lidar_file}')
+        actions.append(LogInfo(msg=f'雷达配置 {lidar_file}'))
         node('livox_ros_driver2', 'livox_ros_driver2_node',
              {'xfer_format': 1, 'multi_topic': 0, 'data_src': 0, 'publish_freq': 10.0,
               'output_data_type': 0, 'frame_id': 'mid360_frame',
-              'user_config_path': str(Path(arg('lidar')).resolve())},
+              'user_config_path': str(lidar_file)},
              name='livox_lidar_publisher')
     if source in ('live', 'raw'):
         node('sensors', 'mid360_adapter')
     if source != 'processed':
         node('dalio', 'odometry',
-             {'mapping.base_to_imu_T': imu_xyz.tolist(), 'mapping.base_to_imu_R': rot.ravel().tolist(),
-              'mapping.extrinsic_T': offset.tolist(), 'mapping.extrinsic_R': np.eye(3).ravel().tolist()},
+             {'mapping.base_to_imu_T': imu_xyz.tolist(),
+              'mapping.base_to_imu_R': rot.ravel().tolist(),
+              'mapping.extrinsic_T': offset.tolist(),
+              'mapping.extrinsic_R': np.eye(3).ravel().tolist()},
              [share('dalio', 'config/mid360.yaml')])
     shape = {k: cfg[k] for k in ['half_length', 'half_width', 'min_height', 'max_height']}
     if mode in ('mapping', 'slam'):
         grid = dict(shape, base_height=cfg['base_height'], lidar_x=float(xyz[0]),
                     lidar_y=float(xyz[1]), lidar_z=float(xyz[2]))
-        node('mapping', 'mapping', {'output': str(site), 'sensors_file': str(cfg_file), 'grid': grid},
+        node('mapping', 'mapping',
+             {'output': str(site), 'sensors_file': str(cfg_file), 'grid': grid},
              [share('mapping', 'config/mapping.yaml')], sigterm_timeout='30')
     if mode == 'prior':
         pose = dict(zip(['x', 'y', 'z', 'yaw'], map(float, cfg['initial_pose'])))
         node('localization', 'localizer',
              {'map_file': str(site / 'global_map.pcd'), 'initial_pose': pose,
-              'publish_prior': arg('rviz') == 'true'}, [share('localization', 'config/localization.yaml')])
+              'publish_prior': arg('rviz') == 'true'},
+             [share('localization', 'config/localization.yaml')])
 
     # 键盘与导航共享近场保护。纯建图不启动规划器、控制器或地图服务器。
     node('cloud_filter', 'cloud_filter', dict(shape, require_near_field=True),
@@ -151,10 +167,13 @@ def setup(context):
              remappings=[('cmd_vel', '/nav/velocity')])
     node('nav2_lifecycle_manager', 'lifecycle_manager',
          {'autostart': True, 'node_names': managed}, name='navigation_lifecycle')
-    limits = {k: cfg[k] for k in ['max_speed', 'max_yaw_rate']}
+    limits = {k: cfg[k] for k in ('max_speed', 'max_yaw_rate')}
+    keyboard = {'keyboard_' + k: cfg['keyboard_' + k] for k in limits}
     if port:
-        node('usb_bridge', 'usb_bridge', dict(limits, port=port))
-    node('mission', 'mission', dict(limits, mode=mode, route=route, hardware=bool(port),
+        # mission 分别限速，USB 桥对防撞后的速度取两种模式的共同上限。
+        bridge = {k: max(limits[k], keyboard['keyboard_' + k]) for k in limits}
+        node('usb_bridge', 'usb_bridge', dict(bridge, port=port))
+    node('mission', 'mission', dict(limits, **keyboard, mode=mode, route=route, hardware=bool(port),
          corner_speed=cfg['corner_speed'], run_dir=str(Path(arg('runs')).resolve())))
     if arg('rviz') == 'true':
         node('rviz2', 'rviz2', arguments=['-d', share('bringup', 'rviz/navigation.rviz'),
@@ -164,15 +183,22 @@ def setup(context):
 
 def generate_launch_description():
     root = Path(os.environ.get('NAV_WS', os.getcwd()))
+
+    def default_config(package, name):
+        local = root / '.local' / name
+        return str(local) if local.is_file() else share(package, 'config/' + name)
+
     return LaunchDescription([
-        DeclareLaunchArgument('mode', default_value='mapping', choices=['mapping', 'prior', 'odom', 'slam']),
-        DeclareLaunchArgument('input', default_value='live', choices=['live', 'raw', 'sensors', 'processed']),
+        DeclareLaunchArgument('mode', default_value='mapping',
+                              choices=['mapping', 'prior', 'odom', 'slam']),
+        DeclareLaunchArgument('input', default_value='live',
+                              choices=['live', 'raw', 'sensors', 'processed']),
         DeclareLaunchArgument('port', default_value='', description='留空时不打开任何串口'),
         DeclareLaunchArgument('route', default_value=''),
         DeclareLaunchArgument('site', default_value=str(root/'maps/site_01')),
         DeclareLaunchArgument('runs', default_value=str(root/'output/runs')),
-        DeclareLaunchArgument('vehicle', default_value=share('bringup', 'config/vehicle.yaml')),
-        DeclareLaunchArgument('lidar', default_value=share('sensors', 'config/mid360.json')),
+        DeclareLaunchArgument('vehicle', default_value=default_config('bringup', 'vehicle.yaml')),
+        DeclareLaunchArgument('lidar', default_value=default_config('sensors', 'mid360.json')),
         DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('use_sim_time', default_value='false', choices=['true', 'false']),
         OpaqueFunction(function=setup),

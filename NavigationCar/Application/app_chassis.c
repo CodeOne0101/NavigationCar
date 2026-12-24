@@ -16,27 +16,34 @@ static const NavGeometry geometry = {
 };
 static uint32_t control_ms, status_ms, usb_epoch;
 static uint8_t had_output;
-#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+#if NAV_SW_ARM_ACTIVE
 extern volatile uint8_t nav_sw_arm;
-static uint32_t sw_disarm_ms;
+static uint8_t sw_waiting;
+static uint32_t sw_ready_ms;
+static void sw_arm_reset(void)
+{
+    nav_sw_arm = 0U;
+    sw_waiting = 0U;
+}
 static void sw_arm_update(uint32_t now, int connected, int healthy)
 {
     if (!connected || !healthy) {
+        sw_arm_reset();
+        return;
+    }
+    if (session.grant) return;
+    /* 超时已撤权，保留一段故障上报时间，再拉低使能。 */
+    if (session.timed_out &&
+        (uint32_t)(now - session.last_valid_ms) < NAV_COMMAND_TIMEOUT_MS * 2U) return;
+    /* 从本次 USB 会话首次就绪开始计时，断连或故障期间不累计。 */
+    if (!sw_waiting) {
         nav_sw_arm = 0U;
-        sw_disarm_ms = now;
-    } else if (!session.grant) {
-        if (session.timed_out) {
-            if ((uint32_t)(now - session.last_valid_ms) >= NAV_COMMAND_TIMEOUT_MS * 2U) {
-                nav_sw_arm = 0U;
-                sw_disarm_ms = now;
-            }
-        } else if (nav_sw_arm) {
-            nav_sw_arm = 0U;
-            sw_disarm_ms = now;
-        } else if (session.connected && !session.previous_arm &&
-                   (uint32_t)(now - sw_disarm_ms) >= NAV_COMMAND_TIMEOUT_MS) {
-            nav_sw_arm = 1U;
-        }
+        sw_ready_ms = now;
+        sw_waiting = 1U;
+    } else if (session.connected && !session.previous_arm &&
+               (uint32_t)(now - sw_ready_ms) >= NAV_COMMAND_TIMEOUT_MS) {
+        nav_sw_arm = 1U;
+        sw_waiting = 0U;
     }
 }
 #endif
@@ -54,6 +61,9 @@ static void reset_transport(void)
     uint32_t saved = __get_PRIMASK();
     __disable_irq();
     Nav_Revoke(&session);
+#if NAV_SW_ARM_ACTIVE
+    sw_arm_reset();
+#endif
     session.connected = 0;
     session.previous_arm = (uint8_t)BSP_ArmRequested();
     BSP_USBFlush(); Nav_ParserReset(&parser); usb_epoch = BSP_USBEpoch();
@@ -64,8 +74,8 @@ void App_ChassisInit(void)
     BSP_BoardInit(); Nav_SessionInit(&session); Nav_ParserReset(&parser);
     if (!BSP_CANStart()) Error_Handler();
     control_ms = status_ms = HAL_GetTick(); usb_epoch = BSP_USBEpoch();
-#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
-    nav_sw_arm = 0U; sw_disarm_ms = control_ms;
+#if NAV_SW_ARM_ACTIVE
+    sw_arm_reset();
 #endif
 }
 void App_ChassisPoll(void)
@@ -79,7 +89,7 @@ void App_ChassisPoll(void)
     BSP_CANPoll(motors, now);
     if (usb_epoch != BSP_USBEpoch()) reset_transport();
     fault = App_Safety(motors, &geometry, now, &mask);
-#if NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED
+#if NAV_SW_ARM_ACTIVE
     sw_arm_update(now, BSP_USBConnected(), fault == 0);
 #endif
     arm = BSP_ArmRequested();
