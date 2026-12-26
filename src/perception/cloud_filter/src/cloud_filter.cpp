@@ -28,7 +28,7 @@ constexpr int64_t kFutureTolerance = 30000000;  // 30 ms，允许相邻 DDS 通�
 class CloudFilter final : public rclcpp::Node {
 public:
     CloudFilter() : Node("cloud_filter"),
-        min_height_(positive("min_height", 0.06)), max_height_(positive("max_height", 1.2)),
+        min_height_(positive("min_height", 0.06)), max_height_(positive("max_height", 0.60)),
         half_length_(positive("half_length", 0.22)), half_width_(positive("half_width", 0.19)),
         voxel_(positive("voxel_size", 0.06)), max_age_ns_(positive("max_age_s", 0.3) * 1e9),
         base_height_(positive("base_height", 0.12)), ground_(base_height_), near_field_(voxel_) {

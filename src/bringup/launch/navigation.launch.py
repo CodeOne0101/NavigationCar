@@ -28,22 +28,27 @@ def rotation(rpy):
 def nav_params(mode, cfg, sim):
     # Nav2 的两个代价地图节点分别位于各自命名空间，使用同一份车体尺寸。
     nav = yaml.safe_load(Path(share('nav2_config', 'config/nav2.yaml')).read_text())
-    radius = math.hypot(cfg['half_length'], cfg['half_width'])
-    # 兼容旧车辆配置，原停车余量最多有 5 cm 计入规划半径。
-    if 'planning_margin' in cfg:
-        margin = float(cfg['planning_margin'])
-    else:
-        margin = min(float(cfg.get('stop_margin', 0.05)), 0.05)
-    inflation = float(cfg.get('inflation_margin', cfg.get('slow_margin', 0.48)))
-    if not all(math.isfinite(v) and v >= 0 for v in (margin, inflation)):
-        raise ValueError('导航规划余量和膨胀余量应为非负数')
     common = nav.pop('costmap')
+    radius = math.hypot(cfg['half_length'], cfg['half_width'])
+    margin = float(cfg.get('planning_margin', 0.02))
+    inflation = float(cfg.get('inflation_radius', common['inflation_layer']['inflation_radius']))
+    # 兼容旧的相对膨胀余量。遥控停车、减速参数不再参与导航计算。
+    if 'inflation_radius' not in cfg and 'inflation_margin' in cfg:
+        extra = float(cfg['inflation_margin'])
+        if not math.isfinite(extra) or extra < 0:
+            raise ValueError('膨胀余量应为非负数')
+        inflation = radius + extra
+    if not all(math.isfinite(v) and v >= 0 for v in (margin, inflation)):
+        raise ValueError('规划余量和膨胀半径应为非负数')
     common.update(robot_radius=radius + margin, use_sim_time=sim)
-    common['inflation_layer']['inflation_radius'] = max(0.65, radius + margin, radius + inflation)
+    common['inflation_layer']['inflation_radius'] = max(common['robot_radius'], inflation)
     local = dict(common, global_frame='odom', width=5, height=5)
     world = dict(common, global_frame='odom', width=16, height=16, track_unknown_space=True)
-    if mode != 'odom':
+    if mode in ('prior', 'slam'):
+        # 局部窗口和 odom 仍使用标准障碍层。只在有底图的全局规划中修正历史占用。
+        obstacles = dict(common['obstacle_layer'], plugin='navigation::ObservedLayer')
         world.update(global_frame='map', rolling_window=False,
+                     obstacle_layer=obstacles,
                      plugins=['static_layer'] + common['plugins'],
                      static_layer={'plugin': 'nav2_costmap_2d::StaticLayer',
                                    'map_subscribe_transient_local': True, 'map_topic': '/map'})

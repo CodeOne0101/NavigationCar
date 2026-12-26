@@ -10,15 +10,16 @@ lidar_xyz: [0.0, 0.0, 0.28]  # 相对运动中心，Z = 光心离地高度 - bas
 lidar_rpy: [0.0, 0.0, 0.0]  # MID-360 的 X 轴朝前，Z 轴朝上
 # DALIO e740a3d5 的 MID-360 内参，雷达与 IMU 轴平行。
 lidar_in_imu: [-0.011, -0.02329, 0.04412]
+# 实时避障和二维建图共用的离地高度范围（m），保留桌腿，忽略高于上限的桌面。
 min_height: 0.06
-max_height: 1.2
+max_height: 0.60
 # 键盘与自主导航分别限速，单位为 m/s 和 rad/s。实车需复核制动距离与盲区。
 keyboard_max_speed: 0.80
 keyboard_max_yaw_rate: 1.50
 max_speed: 0.80
 max_yaw_rate: 1.50
 corner_speed: 0.64
-# 仅用于导航代价地图。相对车体外接圆的规划余量和膨胀余量，单位 m。
-planning_margin: 0.05
-inflation_margin: 0.48
+# 全局和局部代价地图共用。规划余量加在车体外接圆上，膨胀半径从障碍物起算。
+planning_margin: 0.02    # m，50 cm 方形车体的规划半径约 0.374 m
+inflation_radius: 0.60   # m，包含规划半径
 initial_pose: [0.0, 0.0, 0.0, 0.0]   # prior 下的 x, y, z, yaw

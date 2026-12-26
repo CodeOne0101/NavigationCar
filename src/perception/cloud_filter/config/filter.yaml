@@ -3,6 +3,6 @@ cloud_filter:
     # 整车启动时由 vehicle.yaml 传入高度与外廓。地面回波数量仅用于诊断。
     base_height: 0.12
     min_height: 0.06
-    max_height: 1.20
+    max_height: 0.60
     voxel_size: 0.06
     max_age_s: 0.30

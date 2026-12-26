@@ -342,6 +342,7 @@ class Mission(Node):
         self.phase = 'arming'
         self.started = self.progress_time = monotonic()
         self.progress_pose = self.pose
+        self.plan_issue = ''
         self.last_record = self.settled = self.blocked_since = 0.
         self.retry = self.started
         self.detour = False
@@ -378,6 +379,9 @@ class Mission(Node):
 
     def interrupt(self):
         self.ticket += 1
+        if self.phase in ('sending', 'following'):
+            # 取消、到达或等待重规划时，清掉 Foxglove 中上一段跟踪路径。
+            self.path.publish(self.path_msg([]))
         if self.goal_handle is not None:
             self.goal_handle.cancel_goal_async()
             self.goal_handle = None
@@ -409,13 +413,27 @@ class Mission(Node):
             self.velocity = msg
             self.last_cmd = monotonic()
 
-    def free(self, point):
+    def cost(self, point):
         info = self.grid.info
         x = floor((point.x-info.origin.position.x)/info.resolution)
         y = floor((point.y-info.origin.position.y)/info.resolution)
         if not (0 <= x < info.width and 0 <= y < info.height):
-            return False
-        return 0 <= self.grid.data[y*info.width+x] < 99
+            return None
+        return self.grid.data[y*info.width+x]
+
+    def free(self, point):
+        cost = self.cost(point)
+        return cost is not None and 0 <= cost < 99
+
+    def target_issue(self, point):
+        cost = self.cost(point)
+        if cost is None:
+            return '目标超出地图范围'
+        if cost < 0:
+            return '目标位于未观测区域'
+        if cost >= 99:
+            return '目标被占用或距障碍过近'
+        return '前方没有可通行路段'
 
     def dispatch(self, client, goal, phase, done):
         self.ticket += 1
@@ -431,7 +449,7 @@ class Mission(Node):
             if result.status == GoalStatus.STATUS_SUCCEEDED:
                 done(result.result)
             else:
-                self.wait_for_path()
+                self.wait_for_path('未找到可行路径' if phase == 'planning' else '路径跟踪失败')
 
         def accepted(future):
             handle = future.result()
@@ -440,7 +458,7 @@ class Mission(Node):
                     handle.cancel_goal_async()
                 return
             if not handle.accepted:
-                self.wait_for_path()
+                self.wait_for_path('规划器拒绝请求' if phase == 'planning' else '控制器拒绝路径')
                 return
             self.goal_handle = handle
             if phase == 'sending':
@@ -449,7 +467,11 @@ class Mission(Node):
 
         client.send_goal_async(goal).add_done_callback(accepted)
 
-    def wait_for_path(self):
+    def wait_for_path(self, reason=''):
+        if reason and reason != self.plan_issue:
+            self.plan_issue = reason
+            target = self.points[self.index]
+            self.report(f'{reason}，正在重试，路点 {self.index+1} ({target.x:.2f}, {target.y:.2f})')
         if self.phase == 'planning' and self.mode != 'prior':
             # 远处的已知格也可能被未知区域隔断。规划失败时缩短下一次探查距离。
             self.join_limit = self.plan_index // 2 if self.plan_index > 12 else None
@@ -458,6 +480,9 @@ class Mission(Node):
         self.retry = monotonic()+0.5
 
     def follow(self, points):
+        if self.plan_issue:
+            self.plan_issue = ''
+            self.report('已重新规划路径')
         self.join_limit = None
         self.tracking = points
         self.cursor = 0
@@ -488,13 +513,13 @@ class Mission(Node):
             join = min(self.join_limit, join)
         if not self.free(direct[join]):
             if self.mode == 'prior':
-                self.wait_for_path()
+                self.wait_for_path(self.target_issue(target))
                 return
             # 无先验地图时只选已知栅格，每次重新用 Smac 验证连通性。
             join = next((i for i in range(min(60, join), 5, -1)
                          if all(self.free(p) for p in direct[i-3:i+1])), 0)
             if not join:
-                self.wait_for_path()
+                self.wait_for_path(self.target_issue(target))
                 return
         self.plan_index = join
         self.detour = blocked is not None or self.force_plan
@@ -504,7 +529,7 @@ class Mission(Node):
             path = [Point(p.pose.position.x, p.pose.position.y, yaw(p.pose.orientation))
                     for p in result.path.poses]
             if not path:
-                self.wait_for_path()
+                self.wait_for_path('规划器返回空路径')
                 return
             path[-1] = direct[join]
             self.rejoin = path[-1]
@@ -558,6 +583,7 @@ class Mission(Node):
             self.finish('完成')
             return True
         self.index += 1
+        self.plan_issue = ''
         self.join_limit = None
         self.force_plan = False
         self.detour = False
@@ -584,7 +610,7 @@ class Mission(Node):
         if any(not self.free(p) for p in pts[self.cursor:self.cursor+22]):
             self.blocked_since = self.blocked_since or now
             if now-self.blocked_since > .5:
-                self.wait_for_path()
+                self.wait_for_path('前方路径受阻')
             return Twist()
         self.blocked_since = 0.
         if now-self.last_cmd > .15:
@@ -668,7 +694,7 @@ class Mission(Node):
         if distance(self.pose, self.progress_pose) > .08 or abs(self.pose.yaw-self.progress_pose.yaw) > .15:
             self.progress_pose, self.progress_time = self.pose, now
         if now-self.progress_time > 15.:
-            self.finish('持续堵塞或无进展')
+            self.finish(f'{self.plan_issue}，重试超时' if self.plan_issue else '持续堵塞或无进展')
             return
         if not self.reached(now):
             if self.phase in ('arming', 'settling', 'waiting') and now >= self.retry:
@@ -676,7 +702,7 @@ class Mission(Node):
             elif self.phase == 'following':
                 cmd = self.track(now)
             elif self.phase in ('sending', 'planning') and now-self.sent_at > 2.:
-                self.wait_for_path()
+                self.wait_for_path('规划请求超时' if self.phase == 'planning' else '控制器接收路径超时')
         if self.active:
             self.cmd_pub.publish(cmd)
 

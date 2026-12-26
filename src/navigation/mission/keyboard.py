@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""桌面按住连续控制，无桌面时使用终端点动。两种输入共用控制权和速度保护。"""
+"""桌面和支持按键事件的终端按住连续控制，普通终端使用点动。"""
 import os
+import re
 import select
 import signal
 import sys
@@ -18,6 +19,11 @@ from std_srvs.srv import Trigger
 
 LINEAR_SPEED = 0.80
 YAW_RATE = 1.50
+SEND_PERIOD = 0.04
+# Kitty 协议的 1、2、8 三个标志使普通字母也能报告按下、重复、松开。
+KEY_QUERY = '\x1b[?u'
+KEY_FLAGS = b'\x1b[?11u'
+KEY_EVENT = re.compile(rb'\x1b\[(\d{1,7})(?:;(\d{1,3})(?::([123]))?)?u')
 # 车体系 X 向前、Y 向左。按键位置与平移方向一致。
 MOVE = {
     'q': (1, 1),  'w': (1, 0),  'e': (1, -1),
@@ -92,28 +98,120 @@ class Keyboard:
         self.pub.publish(msg)
 
 
+def terminal_events(keys, fd, data):
+    print('终端连续控制。按住移动，松开或切换焦点停车。可同时按平移键和 J 或 K。')
+    focused, space_down = True, False
+    next_send = next_query = last_contact = monotonic()
+    while rclpy.ok():
+        now = monotonic()
+        if now >= next_send:
+            keys.poll()
+            # Remote-SSH 断开后远端终端可能继续运行。仅在运动时探测客户端。
+            moving = keys.move or keys.turn
+            if moving and now - last_contact >= .25:
+                keys.press('')
+                keys.show('终端响应超时，已请求停车，请重新按键')
+            else:
+                if moving and now >= next_query:
+                    print(KEY_QUERY, end='', flush=True)
+                    next_query = now + .10
+                keys.send()
+            next_send = now + SEND_PERIOD
+        # SSH 可能合并或拆分转义序列。未收全的部分留到下一次读取。
+        packet = re.match(rb'\x1b\[[0-?]{0,24}[@-~]', data)
+        if not packet:
+            if data and not re.fullmatch(rb'\x1b(?:\[[0-?]{0,24})?', data):
+                keys.press('')
+                data = b''
+            if not select.select([fd], [], [], max(0., next_send - monotonic()))[0]:
+                continue
+            chunk = os.read(fd, 256)
+            if not chunk or b'\x03' in chunk:
+                return
+            data += chunk
+            continue
+        seq, data = packet.group(), data[packet.end():]
+        if seq == KEY_FLAGS:
+            last_contact = monotonic()
+            continue
+        if seq in (b'\x1b[O', b'\x1b[I'):
+            focused = seq == b'\x1b[I'
+            space_down = False
+            keys.press('')
+            continue
+        event = KEY_EVENT.fullmatch(seq)
+        if not event:
+            keys.press('')
+            continue
+        code = int(event[1])
+        mods = int(event[2] or 1) - 1
+        kind = int(event[3] or 1)
+        key = chr(code).lower() if code < 128 else ''
+        if kind == 2 or not focused:
+            continue
+        if code == 27 or (mods & 4 and key == 'c'):
+            return
+        if key == ' ':
+            space_down = kind == 1
+            keys.press('')
+        elif kind == 3:
+            keys.release(key)
+        elif not space_down and code not in (57441, 57447):  # 左右 Shift
+            last_contact = monotonic()
+            # 允许 Shift 和锁定键，其他组合键不作为运动指令。
+            keys.press('' if mods & 0x3e else key, combine=True)
+
+
+def request_events(fd):
+    # 确认终端实际启用了事件上报，避免把只支持字符输入的终端当成连续控制。
+    print('\x1b[>11u' + KEY_QUERY, end='', flush=True)
+    deadline = monotonic() + .5
+    data = b''
+    while KEY_FLAGS not in data and len(data) < 256:
+        if not select.select([fd], [], [], max(0., deadline - monotonic()))[0]:
+            break
+        chunk = os.read(fd, 256)
+        if not chunk or b'\x03' in chunk:
+            raise KeyboardInterrupt
+        data += chunk
+    return data
+
+
 def terminal(keys):
     if not sys.stdin.isatty():
-        sys.exit('终端点动需要交互式终端')
-    print(HELP, '\n终端点动模式。连续输入依赖系统按键连发。')
+        sys.exit('键盘控制需要交互式终端')
+    print(HELP)
     fd = sys.stdin.fileno()
     settings = termios.tcgetattr(fd)
+    data = b''
     last_press = 0.
     try:
         tty.setcbreak(fd)
+        if sys.stdout.isatty():
+            try:
+                data = request_events(fd)
+                if KEY_FLAGS in data:
+                    print('\x1b[?1004h', end='', flush=True)
+                    return terminal_events(keys, fd, data.split(KEY_FLAGS, 1)[1])
+            finally:
+                if KEY_FLAGS in data:
+                    print('\x1b[?1004l', end='', flush=True)
+                print('\x1b[<u', end='', flush=True)
+        print('终端点动模式。未检测到松键事件，连续输入依赖系统按键连发。')
         while rclpy.ok():
             keys.poll()
-            if not select.select([fd], [], [], 0.04)[0]:
+            if not data and not select.select([fd], [], [], SEND_PERIOD)[0]:
                 # 普通终端没有松开事件，禁止用上次按键无限续发。
                 if monotonic() - last_press >= .10:
                     keys.press('')
                 continue
-            data = os.read(fd, 256)
+            data = data or os.read(fd, 256)
             if not data or data == b'\x1b' or b'\x03' in data:
                 break
             # 方向键等转义序列可能以 A、C、D 结尾，不把它们当作运动键。
             keys.press('' if b'\x1b' in data or b' ' in data else chr(data[-1]))
             last_press = monotonic()
+            data = b''
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, settings)
 
@@ -187,7 +285,7 @@ def desktop(keys):
     keys.show = display
     timer = QTimer(panel)
     timer.timeout.connect(tick)
-    timer.start(40)
+    timer.start(round(SEND_PERIOD * 1000))
     panel.show()
     # 在主循环中退出，避免在 Qt 回调中抛出 KeyboardInterrupt。
     signal.signal(signal.SIGINT, lambda *_: app.quit())
@@ -206,7 +304,7 @@ def main():
                 desktop(keys)
                 return
             except ImportError:
-                print('未安装 PyQt5，改用终端点动。')
+                print('未安装 PyQt5，改用终端控制。')
         terminal(keys)
     except KeyboardInterrupt:
         pass

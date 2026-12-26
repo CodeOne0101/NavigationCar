@@ -1,0 +1,5 @@
+<library path="observed_layer">
+  <class type="navigation::ObservedLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>用多帧实测射线更新规划用的地图占用。</description>
+  </class>
+</library>
