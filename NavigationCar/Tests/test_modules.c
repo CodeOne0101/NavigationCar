@@ -130,17 +130,33 @@ unsigned run_tests(void)
     CHECK(motor.rpm == -100 && motor.angle == 4096 && motor.current == 1);
     CHECK(Nav_MotorReady(&motor,199)); CHECK(!Nav_MotorReady(&motor,200));
     motor.temperature = NAV_MOTOR_MAX_TEMP; CHECK(!Nav_MotorReady(&motor,101));
-    Nav_PIDReset(&pid); CHECK(Nav_PIDStep(&pid,100000,0,0.01f) == NAV_MAX_CURRENT);
-    CHECK(Nav_PIDStep(&pid,-100000,0,0.01f) == -NAV_MAX_CURRENT);
-    Nav_PIDReset(&pid); CHECK(!pid.initialized && pid.integral == 0);
-    CHECK(Nav_PIDStep(&pid,0,0,0.01f) == 0);
-    /* At 20 ms the unsaturated updates match the reference discrete gains. */
-    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.02f),400.0f));
-    CHECK(close_to(Nav_PIDStep(&pid,80,0,0.02f),270.0f));
-    Nav_PIDReset(&pid);
-    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.01f),275.0f));
-    CHECK(close_to(Nav_PIDStep(&pid,100,0,0.01f),300.0f));
-    CHECK(!close_to(NAV_SPEED_KI,0.0f) && !close_to(NAV_SPEED_KD,0.0f));
-    CHECK(close_to(NAV_MAX_INTEGRAL,2500.0f));
+    {
+        const NavPIDGains reference_gains = {2.5f, 25.0f, 0.020f};
+        const NavPIDGains custom[4] = {{1,0,0}, {2,0,0}, {1,10,0}, {1,0,0.01f}};
+        NavPID channels[4] = {0};
+        Nav_PIDReset(&pid);
+        CHECK(Nav_PIDStep(&pid,&reference_gains,100000,0,0.01f) == NAV_MAX_CURRENT);
+        CHECK(Nav_PIDStep(&pid,&reference_gains,-100000,0,0.01f) == -NAV_MAX_CURRENT);
+        Nav_PIDReset(&pid); CHECK(!pid.initialized && pid.integral == 0);
+        CHECK(Nav_PIDStep(&pid,&reference_gains,0,0,0.01f) == 0);
+        /* At 20 ms the unsaturated updates match the reference discrete gains. */
+        CHECK(close_to(Nav_PIDStep(&pid,&reference_gains,100,0,0.02f),400.0f));
+        CHECK(close_to(Nav_PIDStep(&pid,&reference_gains,80,0,0.02f),270.0f));
+        Nav_PIDReset(&pid);
+        CHECK(close_to(Nav_PIDStep(&pid,&reference_gains,100,0,0.01f),275.0f));
+        CHECK(close_to(Nav_PIDStep(&pid,&reference_gains,100,0,0.01f),300.0f));
+        CHECK(close_to(NAV_MAX_INTEGRAL,2500.0f));
+
+        for (i = 0; i < 4; ++i) Nav_PIDStep(&channels[i],&custom[i],100,0,0.01f);
+        CHECK(close_to(Nav_PIDStep(&channels[0],&custom[0],80,0,0.01f),80.0f));
+        CHECK(close_to(Nav_PIDStep(&channels[1],&custom[1],80,0,0.01f),160.0f));
+        CHECK(close_to(Nav_PIDStep(&channels[2],&custom[2],80,0,0.01f),98.0f));
+        CHECK(close_to(Nav_PIDStep(&channels[3],&custom[3],80,0,0.01f),60.0f));
+        Nav_PIDReset(&channels[2]);
+        CHECK(!channels[2].initialized && close_to(channels[2].integral,0.0f));
+        CHECK(channels[3].initialized && close_to(channels[3].previous,80.0f));
+        CHECK(close_to(Nav_PIDStep(&channels[2],&custom[2],80,0,0.01f),88.0f));
+        CHECK(close_to(Nav_PIDStep(&channels[3],&custom[3],100,0,0.01f),120.0f));
+    }
     return 0;
 }

@@ -32,11 +32,13 @@
 #define NAV_KINEMATICS_MODEL 2
 /* ID order: front-left, front-right, rear-right, rear-left. Verify individually. */
 #define NAV_MOTOR_SIGNS {1.0f, -1.0f, -1.0f, 1.0f}
-/* Motor-control-1 uses discrete gains at a 20 ms sample period. */
-#define NAV_REFERENCE_PID_DT_S 0.020f
-#define NAV_SPEED_KP 2.5f
-#define NAV_SPEED_KI (0.5f / NAV_REFERENCE_PID_DT_S)
-#define NAV_SPEED_KD (1.0f * NAV_REFERENCE_PID_DT_S)
+/* Kp, Ki, Kd with dt in seconds. Initial values are from Motor-control-1. */
+#define NAV_MOTOR_SPEED_GAINS { \
+    {2.5f, 25.0f, 0.020f}, /* ID 1: front-left */ \
+    {2.5f, 25.0f, 0.020f}, /* ID 2: front-right */ \
+    {2.5f, 25.0f, 0.020f}, /* ID 3: rear-right */ \
+    {2.5f, 25.0f, 0.020f}  /* ID 4: rear-left */ \
+}
 /* Keep the commissioning current cap; the reference cap was 16000. */
 #define NAV_MAX_CURRENT 3000.0f
 #define NAV_MAX_INTEGRAL (0.5f * 5000.0f)

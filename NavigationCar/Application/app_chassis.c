@@ -8,6 +8,7 @@
 #include "chassis_config.h"
 #include "main.h"
 static NavMotor motors[4];
+static const NavPIDGains motor_speed_gains[4] = NAV_MOTOR_SPEED_GAINS;
 static NavSession session;
 static NavParser parser;
 static const NavGeometry geometry = {
@@ -119,7 +120,7 @@ void App_ChassisPoll(void)
             if (!Nav_Kinematics(&geometry, vx * scale, vy * scale, wz * scale, rpm)) Nav_Revoke(&session);
         }
         for (i = 0; i < 4; ++i) {
-            if (session.enabled) current[i] = (int16_t)Nav_PIDStep(&motors[i].pid, rpm[i], motors[i].rpm, dt);
+            if (session.enabled) current[i] = (int16_t)Nav_PIDStep(&motors[i].pid, &motor_speed_gains[i], rpm[i], motors[i].rpm, dt);
             else Nav_PIDReset(&motors[i].pid);
         }
         saved = __get_PRIMASK(); __disable_irq();
