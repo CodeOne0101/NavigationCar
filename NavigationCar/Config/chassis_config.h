@@ -15,9 +15,9 @@
 #define NAV_FEEDBACK_TIMEOUT_MS 100U
 #define NAV_MOTOR_MAX_TEMP 80U
 #define NAV_MAX_RPM 2000.0f
-#define NAV_MAX_VX 0.30f
-#define NAV_MAX_VY 0.30f
-#define NAV_MAX_WZ 0.50f
+#define NAV_MAX_VX 0.80f
+#define NAV_MAX_VY 0.80f
+#define NAV_MAX_WZ 1.50f
 /* Confirmed: diameter 150 mm; opposite-wheel center spacing 400 mm. */
 #define NAV_WHEEL_RADIUS_M 0.075f
 #define NAV_OPPOSITE_WHEEL_SPACING_M 0.40f

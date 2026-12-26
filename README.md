@@ -129,7 +129,7 @@ max_yaw_rate: 1.50
 corner_speed: 0.64
 ```
 
-以上为上位机指令上限。仓库中的 [C 板配置](NavigationCar/Config/chassis_config.h)对键盘和导航共用限幅，X、Y 各轴为 0.30 m/s，角速度为 0.50 rad/s。实车以实际烧录的固件为准。
+以上为上位机指令上限。仓库中的 [C 板配置](NavigationCar/Config/chassis_config.h)对键盘和导航共用限幅，已同步为 X、Y 各轴 0.80 m/s，角速度 1.50 rad/s（单轮转速仍受 `NAV_MAX_RPM` 2000 RPM 限制）。实车以实际烧录的固件为准。
 
 <a id="mapping"></a>
 
