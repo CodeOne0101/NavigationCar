@@ -34,8 +34,8 @@ controller_server:
     model_dt: 0.05
     batch_size: 750
     iteration_count: 1
-    vx_std: 0.16
-    vy_std: 0.16
+    vx_std: 0.26
+    vy_std: 0.26
     wz_std: 0.35
     transform_tolerance: 0.25
     prune_distance: 1.8
@@ -73,13 +73,24 @@ costmap:
   plugins: [obstacle_layer, inflation_layer]
   obstacle_layer:
     plugin: nav2_costmap_2d::ObstacleLayer
-    observation_sources: hits rays
+    # 离地高度已由 cloud_filter 筛选，低于车体原点的有效回波在 odom 中可为负。
+    min_obstacle_height: -1.0
+    max_obstacle_height: 2.0
+    observation_sources: hits near rays
     hits:
       topic: /perception/obstacles
       data_type: PointCloud2
       min_obstacle_height: -1.0
       max_obstacle_height: 2.0
       obstacle_max_range: 7.0
+      clearing: false
+      marking: true
+    # 近场含进入下视盲区的历史低障碍，只标记，清除仍依赖当帧实测射线。
+    near:
+      topic: /perception/near_obstacles
+      data_type: PointCloud2
+      min_obstacle_height: -1.0
+      max_obstacle_height: 2.0
       clearing: false
       marking: true
     rays:
@@ -104,7 +115,7 @@ collision_monitor:
   transform_tolerance: 0.20
   base_shift_correction: false
   stop_pub_timeout: 60.0
-  # 贴身区域独立截停。外圈方向判断与减速恢复在 mission 中完成。
+  # 导航和键盘共用贴身停车圈，半径由整车启动文件注入。
   polygons: [Stop]
   Stop:
     type: circle

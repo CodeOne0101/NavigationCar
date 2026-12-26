@@ -365,7 +365,7 @@ private:
             if (collision && !near_field_.add(corrected, height)) {
                 return reject("低障碍体素超过缓存容量");
             }
-            // 代价地图只使用本帧实际测量，保留原雷达光心和采样时间。
+            // 主障碍点云保留原雷达光心和采样时间，盲区补点由近场话题单独提供。
             if (msg && voxels_.insert(voxel_key(point.body, voxel_)).second) append(*msg, point.sensor);
         }
         near_measured_ = near_projected_ = 0;

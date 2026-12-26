@@ -29,8 +29,10 @@ def nav_params(mode, cfg, sim):
     # Nav2 的两个代价地图节点分别位于各自命名空间，使用同一份车体尺寸。
     nav = yaml.safe_load(Path(share('nav2_config', 'config/nav2.yaml')).read_text())
     radius = math.hypot(cfg['half_length'], cfg['half_width'])
+    # 规划时就留出贴身停车区，避免规划出底盘无法执行的贴障路径。
+    stop_radius = radius + min(0.05, cfg['stop_margin'])
     common = nav.pop('costmap')
-    common.update(robot_radius=radius, use_sim_time=sim)
+    common.update(robot_radius=stop_radius, use_sim_time=sim)
     common['inflation_layer']['inflation_radius'] = max(0.65, radius + cfg['slow_margin'])
     local = dict(common, global_frame='odom', width=5, height=5)
     world = dict(common, global_frame='odom', width=16, height=16, track_unknown_space=True)
@@ -43,8 +45,7 @@ def nav_params(mode, cfg, sim):
     nav['controller_server']['FollowPath'].update(
         vx_max=speed, vx_min=-speed, vy_max=speed, wz_max=cfg['max_yaw_rate'])
     collision = nav['collision_monitor']
-    # 最内圈继续由独立的 Nav2 节点全向截停。外侧停车和减速区随当前运动方向判断。
-    collision['Stop']['radius'] = radius + min(0.05, cfg['stop_margin'])
+    collision['Stop']['radius'] = stop_radius
     result = {name: {'ros__parameters': dict(values, use_sim_time=sim)}
               for name, values in nav.items()}
     for name, values in [('local_costmap', local), ('global_costmap', world)]:
@@ -151,7 +152,7 @@ def setup(context):
               'publish_prior': arg('rviz') == 'true'},
              [share('localization', 'config/localization.yaml')])
 
-    # 键盘与导航共享近场保护。纯建图不启动规划器、控制器或地图服务器。
+    # 键盘与导航共享贴身停车检查。纯建图不启动规划器、控制器或地图服务器。
     node('cloud_filter', 'cloud_filter', dict(shape, base_height=cfg['base_height'], require_near_field=True),
          [share('cloud_filter', 'config/filter.yaml')])
     params = nav_params(mode, cfg, sim)

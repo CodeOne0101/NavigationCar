@@ -93,9 +93,9 @@ class Mission(Node):
         self.hardware = param('hardware', False)
         self.route = param('route', '')
         self.runs = Path(param('run_dir', 'output/runs'))
-        self.speed = param('max_speed', 0.30)
-        self.corner = param('corner_speed', 0.16)
-        self.max_w = param('max_yaw_rate', 0.50)
+        self.speed = param('max_speed', 0.80)
+        self.corner = param('corner_speed', 0.64)
+        self.max_w = param('max_yaw_rate', 1.50)
         self.keyboard_speed = param('keyboard_max_speed', self.speed)
         self.keyboard_w = param('keyboard_max_yaw_rate', self.max_w)
         self.active = False
@@ -627,9 +627,9 @@ class Mission(Node):
         result.angular.z = v.angular.z/scale
         return result
 
-    def publish_command(self, cmd):
+    def publish_manual(self, cmd):
         previous = self.guard.reason
-        self.limited.publish(self.guard.limit(cmd, self.odom.twist.twist))
+        self.limited.publish(self.guard.limit(cmd))
         if previous != self.guard.reason:
             self.report(self.guard.reason or '近场限速解除')
 
@@ -684,7 +684,7 @@ class Mission(Node):
                 self.report('键盘已就绪' + ('' if self.hardware else '，USB 已关闭'))
             if now-self.last_cmd < .15:
                 cmd = self.limit_velocity(self.keyboard_speed, self.keyboard_w)
-            self.publish_command(cmd)
+            self.publish_manual(cmd)
             return
         if now-self.last_record >= .10:
             self.last_record = now
@@ -705,7 +705,8 @@ class Mission(Node):
             elif self.phase in ('sending', 'planning') and now-self.sent_at > 2.:
                 self.wait_for_path()
         if self.active:
-            self.publish_command(cmd)
+            # MPPI 已按代价地图避障，导航速度只再经过独立贴身停车检查。
+            self.limited.publish(cmd)
 
 
 def main():

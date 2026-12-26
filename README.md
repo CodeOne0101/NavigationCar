@@ -55,7 +55,7 @@ NavigationCar_ws/
 
 - **定位**　DALIO 发布 `/odom` 和 `odom → base_link`。建图时由 `mapping` 发布 `map → odom`，先验导航时由 `localization` 发布。相对导航直接使用 `odom`。
 - **导航**　多路点路线沿相邻路点的连线跟踪。单目标或路段受阻时由 SmacPlanner2D 规划，MPPI Omni 输出纵向、横向和旋转速度。
-- **控制**　`mission` 在键盘 `/teleop/velocity` 和导航 `/nav/velocity` 中选择一路，根据运动方向和近场点云限速。Collision Monitor 对 `/nav/limited` 独立做贴身停车检查，输出 `/cmd_vel`，再由 USB 桥发给 C 板。
+- **控制**　`mission` 在键盘 `/teleop/velocity` 和导航 `/nav/velocity` 中选择一路。键盘按指令轨迹检查近场，导航由 Nav2 避障。Collision Monitor 对两种模式的 `/nav/limited` 独立做贴身停车检查，输出 `/cmd_vel`，再由 USB 桥发给 C 板。
 
 [启动文件](src/bringup/launch/navigation.launch.py) · [依赖与源码来源](dependencies/README.md) · [USB V1 交接文档](docs/usb_protocol.md) · [C 板固件](NavigationCar/README.md) · [轮组布局](NavigationCar/Docs/omni_layout.md)
 
@@ -124,7 +124,12 @@ base_height: 0.12
 lidar_xyz: [0.0, 0.0, 0.28]
 keyboard_max_speed: 0.80
 keyboard_max_yaw_rate: 1.50
+max_speed: 0.80
+max_yaw_rate: 1.50
+corner_speed: 0.64
 ```
+
+以上为上位机指令上限。仓库中的 [C 板配置](NavigationCar/Config/chassis_config.h)对键盘和导航共用限幅，X、Y 各轴为 0.30 m/s，角速度为 0.50 rad/s。实车以实际烧录的固件为准。
 
 <a id="mapping"></a>
 
@@ -291,11 +296,9 @@ ros2 topic echo /perception/obstacle_status --once
 
 近场半径 1.40 m，按离地 0.06～1.20 m 过滤每个回波。高物体的下部仍可触发保护。系统用里程计保留已见、随后进入下视盲区的低障碍。**初始就在盲区中的低物体可能完全看不到**，已移走的物体也可能保留到重新进入视场。开车前检查低矮障碍和台阶。
 
-| 距车体中心的水平距离（50 cm 方形车体） | 键盘和导航共用的动作 |
-|---|---|
-| 约 0.40 m 内 | 单点即全向停车，Nav2 另做独立检查。出现 `Stop polygon` 时检查贴身障碍 |
-| 约 0.40～0.55 m | 默认停车。仅当纯平移明确远离全部近点、实测运动也未逼近时，可按最高 0.15 m/s 退让 |
-| 约 0.55～0.83 m | 至少两个未在远离的点时，速度降到 35%。限制解除时等待 0.20 s 新观测，再逐步恢复 |
+- **自动导航**　全局和局部代价地图同时接收实测障碍和近场点云，盲区补点也参与绕行。仅用实测射线清障。任务层保留路段限速和受阻重规划，跳过键盘的近场限速。
+- **键盘控制**　沿当前指令的直线或圆弧检查车体外接圆及贴身余量。按默认配置，预计再移动 0.15 m 以内会触碰停车圈边界时停车，0.15～0.43 m 之间随可行距离缩短而减速。侧方墙面未进入行驶范围时可沿墙行驶，前方受阻时可向空旷方向退开。原地自旋由贴身停车圈覆盖。
+- **共用贴身停车**　50 cm 方形车体的规划半径和 Collision Monitor 停车半径均设为约 0.404 m。圈内单点即全向停车，包括倒车和自旋。出现 `Stop polygon` 时检查贴身障碍。
 
 近场点云晚于状态消息到达时，当前控制周期先发零速。雷达帧与里程计短时未配对、里程计或先验定位暂时降级时，任务暂停并清除旧速度。恢复后键盘需重新按键，导航先重新规划到尚未通过的必经点。暂停持续 0.30 s 时撤权，数据超时、定位丢失或底盘故障可更早结束任务。重新申请控制前先处理 `/mission/status` 提示的原因。
 
@@ -445,4 +448,4 @@ ros2 launch bringup navigation.launch.py --show-args
 | 近场减速或停车 | 查看 `/mission/status` 和 `ros2 topic echo /diagnostics/cloud_filter --once`。`near_measured` 为当帧近点，`near_projected` 为历史补点，`ground_samples` 为地面诊断计数。在 RViz 查看 `/perception/near_obstacles` |
 | 先验定位未确认 | 检查地图是否匹配场地，用 RViz 重设初始位姿，查看 [配准参数](src/perception/localization/config/localization.yaml) |
 | 路线未执行 | 读取 `/mission/start` 的返回消息和 `/mission/status`。确认路线模式、[任务条件](src/navigation/mission/mission.py)、传感器状态和 USB 授权 |
-| 调整速度与避障 | `.local/vehicle.yaml` 中自主导航默认平移上限 0.30 m/s、转弯 0.16 m/s、角速度上限 0.50 rad/s。[键盘控制](#keyboard)单独限速。核对 [Nav2 配置](src/navigation/nav2_config/config/nav2.yaml)和[底盘限幅](NavigationCar/Config/chassis_config.h)，实测各方向制动距离、延迟和盲区后再提速 |
+| 调整速度与避障 | `.local/vehicle.yaml` 中自主导航默认平移上限 0.80 m/s、转弯 0.64 m/s、角速度上限 1.50 rad/s。[键盘控制](#keyboard)单独限速。核对 [Nav2 配置](src/navigation/nav2_config/config/nav2.yaml)和[底盘限幅](NavigationCar/Config/chassis_config.h)，实测各方向制动距离、延迟和盲区后再提速 |

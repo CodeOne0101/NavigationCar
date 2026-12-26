@@ -15,9 +15,11 @@ max_height: 1.2
 # 键盘与自主导航分别限速，单位为 m/s 和 rad/s。实车需复核制动距离与盲区。
 keyboard_max_speed: 0.80
 keyboard_max_yaw_rate: 1.50
-max_speed: 0.30
-max_yaw_rate: 0.50
-corner_speed: 0.16
+max_speed: 0.80
+max_yaw_rate: 1.50
+corner_speed: 0.64
+# 键盘沿运动轨迹的停车、减速余量（相对车体外接圆，单位 m）。
+# 贴身停车圈和规划半径共用最多 0.05 m 余量，膨胀层沿用减速余量。
 stop_margin: 0.20
 slow_margin: 0.48
 initial_pose: [0.0, 0.0, 0.0, 0.0]   # prior 下的 x, y, z, yaw

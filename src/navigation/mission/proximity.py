@@ -1,19 +1,18 @@
-"""在发出本次速度前检查近场。最内圈另由 Nav2 Collision Monitor 独立截停。"""
-from math import hypot
+"""校验近场点云，仅对键盘指令检查沿途净空。"""
+from math import atan2, cos, hypot, sin
 import numpy as np
 from rclpy.time import Time
 
 
 class Proximity:
     def __init__(self, length, width, stop_margin, slow_margin):
-        self.half = np.array([length, width])
-        radius = hypot(length, width)
-        self.inner = radius + min(.05, stop_margin)
-        self.stop = radius + stop_margin
-        self.slow = radius + slow_margin
+        # 以贴身停车圈为车体包络，扣除已计入包络的余量，保留原正前方制动距离。
+        padding = min(.05, stop_margin)
+        self.radius = hypot(length, width) + padding
+        self.stop = stop_margin - padding
+        self.slow = slow_margin - padding
+        self.travel = np.arange(.025, self.slow, .025)
         self.stamp = 0
-        self.scale = 1.
-        self.restricted = 0
         self.reason = ''
 
     def update(self, msg):
@@ -31,39 +30,29 @@ class Proximity:
             return
         self.stamp = stamp
         self.xy = cloud[:, :2]
-        self.r = np.linalg.norm(self.xy, axis=1)
-        # 从矩形车体最近点指向障碍。只在沿此法向明确远离且不自旋时允许退让。
-        self.gap = np.sign(self.xy) * np.maximum(np.abs(self.xy) - self.half, 0.)
 
-    def limit(self, cmd, measured):
+    def speed_scale(self, cmd):
         vx, vy = cmd.linear.x, cmd.linear.y
         speed = hypot(vx, vy)
-        if not speed and not cmd.angular.z:
-            return cmd
-        retreat = np.zeros(len(self.r), dtype=bool)
-        if speed and not cmd.angular.z and abs(measured.angular.z) < .06:
-            retreat = ((self.gap @ [vx, vy] < -.01 * speed) &
-                       (self.xy @ [vx, vy] < 0.) &
-                       (self.gap @ [measured.linear.x, measured.linear.y] <= .002))
-        close = self.r <= self.stop
-        if np.any(self.r <= self.inner) or np.any(close & ~retreat):
-            target, reason = 0., '近场停车'
-        elif np.any(close):
-            target, reason = min(1., .15/speed), '低速远离障碍'
-        elif np.count_nonzero((self.r <= self.slow) & ~retreat) >= 2:
-            target, reason = .35, '近场减速'
-        else:
-            target, reason = 1., ''
+        # 原地自旋不扩大外接圆，圈内障碍由 Collision Monitor 统一截停。
+        if not speed or not len(self.xy):
+            return 1.
+        x, y = self.xy.T
+        heading = atan2(vy, vx)
+        # 按当前指令沿直线或圆弧每 2.5 cm 检查一次。弦方向为起止航向的中线。
+        for distance in self.travel:
+            half_turn = .5 * cmd.angular.z * distance / speed
+            chord = distance * sin(half_turn) / half_turn if half_turn else distance
+            dx = chord * cos(heading + half_turn)
+            dy = chord * sin(heading + half_turn)
+            if np.any((x-dx)**2 + (y-dy)**2 <= self.radius**2):
+                return max(0., (distance-self.stop)/(self.slow-self.stop))
+        return 1.
 
-        # 进入危险区立即降速。退出后等 0.2 s 的新观测再逐步恢复，抑制边界抖动。
-        if target <= self.scale:
-            self.restricted = self.stamp
-            self.scale = target
-            self.reason = reason
-        elif self.stamp - self.restricted >= 200_000_000:
-            self.scale = min(target, self.scale + .1)
-            self.reason = reason if self.scale >= target else '近场恢复中'
-        cmd.linear.x *= self.scale
-        cmd.linear.y *= self.scale
-        cmd.angular.z *= self.scale
+    def limit(self, cmd):
+        scale = self.speed_scale(cmd)
+        self.reason = '近场停车' if not scale else '近场减速' if scale < 1. else ''
+        cmd.linear.x *= scale
+        cmd.linear.y *= scale
+        cmd.angular.z *= scale
         return cmd
