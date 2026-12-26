@@ -31,8 +31,7 @@ public:
         min_height_(positive("min_height", 0.06)), max_height_(positive("max_height", 1.2)),
         half_length_(positive("half_length", 0.22)), half_width_(positive("half_width", 0.19)),
         voxel_(positive("voxel_size", 0.06)), max_age_ns_(positive("max_age_s", 0.3) * 1e9),
-        base_height_(positive("base_height", 0.12)), ground_(base_height_), near_field_(voxel_),
-        require_near_(declare_parameter<bool>("require_near_field", false)) {
+        base_height_(positive("base_height", 0.12)), ground_(base_height_), near_field_(voxel_) {
         if (min_height_ >= max_height_ || voxel_ < 0.005f || voxel_ > 0.5f || max_age_ns_ > 1000000000) {
             throw std::invalid_argument("高度阈值、体素尺寸或点云时效无效");
         }
@@ -120,10 +119,11 @@ private:
         return current;
     }
 
+    bool near_requested() const { return near_output_->get_subscription_count() != 0; }
+
     bool has_consumer() const {
         return output_->get_subscription_count() || clearing_->get_subscription_count() ||
-               status_pub_->get_subscription_count() ||
-               near_output_->get_subscription_count();
+               status_pub_->get_subscription_count() || near_requested();
     }
 
     void heartbeat() {
@@ -237,12 +237,12 @@ private:
             q.toRotationMatrix()(2, 2) < 0.85) {
             window_.clear();
             near_field_.clear();
-            if (pending_ || near_required()) reject("近场配对里程计无效");
+            if (pending_ || near_requested()) reject("近场配对里程计无效");
             return;
         }
         if (!window_.pose(stamp, Eigen::Translation3d(t) * q.normalized())) {
             near_field_.clear();
-            if (pending_ || near_required()) return reject("里程计回退、断流或姿态跳变");
+            if (pending_ || near_requested()) return reject("里程计回退、断流或姿态跳变");
         }
         if (!pending_ || stamp < end_ns_) return;
         if (stamp != end_ns_ || Steady::now() - received_ >= kPairWait || age + end_ns_ - sample_ns_ > max_age_ns_) {
@@ -253,8 +253,6 @@ private:
         auto cloud = std::move(pending_);
         publish_obstacles(*cloud);
     }
-
-    bool near_required() const { return require_near_ || near_output_->get_subscription_count(); }
 
     void on_cloud(Cloud::ConstSharedPtr cloud) {
         if (pending_) reject("下一帧到达前未收到配对里程计", false, true);
@@ -332,10 +330,10 @@ private:
     }
 
     void publish_obstacles(const Cloud& input) {
-        const bool collision = near_output_->get_subscription_count() != 0;
+        const bool publish_near = near_requested();
         const auto& pose = window_.latest();
         ground_.begin(pose);
-        if (collision) {
+        if (publish_near) {
             near_field_.begin(pose, end_ns_, rotation_, translation_, base_height_ + translation_.z());
         } else {
             near_field_.clear();
@@ -362,7 +360,7 @@ private:
                     beam = {&point, range, hit};
             }
             if (height < min_height_ || height > max_height_) continue;
-            if (collision && !near_field_.add(corrected, height)) {
+            if (publish_near && !near_field_.add(corrected, height)) {
                 return reject("低障碍体素超过缓存容量");
             }
             // 主障碍点云保留原雷达光心和采样时间，盲区补点由近场话题单独提供。
@@ -370,7 +368,7 @@ private:
         }
         near_measured_ = near_projected_ = 0;
         status_.clearance = kUnknown;
-        if (collision) {
+        if (publish_near) {
             const auto& points = near_field_.finish();
             auto cloud = make_cloud(input.header, points.size());
             cloud->header.frame_id = "base_link";
@@ -392,13 +390,13 @@ private:
             if (rays->width) clearing_->publish(std::move(rays));
         }
         if (msg) output_->publish(std::move(msg));
-        status_.valid = collision || !require_near_;
+        status_.valid = true;
         status_.recoverable = false;
-        status_.near_stamp = rclcpp::Time(collision ? end_ns_ : 0, RCL_ROS_TIME);
+        status_.near_stamp = rclcpp::Time(publish_near ? end_ns_ : 0, RCL_ROS_TIME);
         status_.ground_z = ground_.origin_z();
         status_.output_points = voxels_.size();
         status_.processing_ms = elapsed_ms();
-        status_.reason = status_.valid ? "" : "等待碰撞监控订阅近场障碍";
+        status_.reason.clear();
         report();
     }
 
@@ -409,7 +407,6 @@ private:
     static constexpr auto kPairWait = 100ms;  // 一帧，仍受点云最大时龄约束
     SupportWindow window_;
     NearField near_field_;
-    const bool require_near_;
     std::size_t near_measured_ = 0, near_projected_ = 0;
     float pair_wait_ms_ = 0;
     int64_t end_ns_ = 0;

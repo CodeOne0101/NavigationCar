@@ -105,28 +105,3 @@ costmap:
     plugin: nav2_costmap_2d::InflationLayer
     cost_scaling_factor: 5.0
     inflation_radius: 0.65
-
-collision_monitor:
-  base_frame_id: base_link
-  odom_frame_id: odom
-  cmd_vel_in_topic: /nav/limited
-  cmd_vel_out_topic: /cmd_vel
-  source_timeout: 0.30
-  transform_tolerance: 0.20
-  base_shift_correction: false
-  stop_pub_timeout: 60.0
-  # 导航和键盘共用贴身停车圈，半径由整车启动文件注入。
-  polygons: [Stop]
-  Stop:
-    type: circle
-    action_type: stop
-    max_points: 0
-    visualize: true
-    polygon_pub_topic: /safety/stop_zone
-  observation_sources: [cloud]
-  cloud:
-    type: pointcloud
-    topic: /perception/near_obstacles
-    min_height: -1.0
-    max_height: 2.0
-    enabled: true

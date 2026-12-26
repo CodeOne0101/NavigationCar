@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""键盘和导航互斥使用底盘，共享传感器检查、授权握手与限速。"""
+"""键盘和导航互斥使用底盘，共享授权握手与限速，障碍观测仅用于导航。"""
 import csv
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,17 +17,11 @@ from nav_msgs.msg import OccupancyGrid, Odometry, Path as RosPath
 from rclpy.action import ActionClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, UInt16
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
-
-from proximity import Proximity
-
-
-WAIT_CLOUD = '等待本帧近场点云'
 
 
 @dataclass
@@ -102,11 +96,6 @@ class Mission(Node):
         self.manual = False
         self.paused = None
         self.wait_release = False
-        self.cloud_pending = False
-        self.guard = Proximity(param('half_length', .25), param('half_width', .25),
-                               param('stop_margin', .20), param('slow_margin', .48))
-        self.create_subscription(PointCloud2, '/perception/near_obstacles', self.guard.update,
-                                 qos_profile_sensor_data)
         self.ticket = 0
         self.goal_handle = self.log = None
         self.messages = {}
@@ -118,11 +107,11 @@ class Mission(Node):
         self.actual = self.create_publisher(RosPath, '/mission/actual', 1)
         self.path = self.create_publisher(RosPath, '/mission/path', 1)
         self.events = self.create_publisher(String, '/mission/status', durable)
-        self.limited = self.create_publisher(Twist, '/nav/limited', 1)
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 1)
         self.grant_pub = self.create_publisher(UInt16, '/mission/grant', 1)
-        topics = [(Odometry, '/odom'), (OdometryStatus, '/odometry/status'),
-                  (ObstacleStatus, '/perception/obstacle_status')]
+        topics = [(Odometry, '/odom'), (OdometryStatus, '/odometry/status')]
         if self.mode != 'mapping':
+            topics.append((ObstacleStatus, '/perception/obstacle_status'))
             self.tf = Buffer()
             self.listener = TransformListener(self.tf, self)
             self.planner = ActionClient(self, ComputePathToPose, '/compute_path_to_pose')
@@ -164,7 +153,7 @@ class Mission(Node):
                 self.pause('先验配准暂时降级 ' + msg.reason)
             else:
                 self.finish('先验定位失效 ' + msg.reason)
-        elif key == '/perception/obstacle_status' and not msg.valid:
+        elif key == '/perception/obstacle_status' and not self.manual and not msg.valid:
             if msg.recoverable:
                 self.pause(msg.reason)
             else:
@@ -176,7 +165,7 @@ class Mission(Node):
         self.paused = monotonic()
         self.last_cmd = 0.
         self.velocity = Twist()
-        self.limited.publish(Twist())
+        self.cmd_pub.publish(Twist())
         # 旧规划结果不能在恢复后接管速度，保留当前必经点重新规划。
         if not self.manual and self.phase != 'arming':
             self.wait_for_path()
@@ -198,22 +187,18 @@ class Mission(Node):
     def check(self, manual):
         self.odom = self.reading('/odom', 0.25)
         odom = self.reading('/odometry/status', 0.25)
-        perception = self.reading('/perception/obstacle_status', 0.30)
         if (odom.state not in (odom.TRACKING, odom.DEGRADED) or
                 not -0.05 <= self.age(odom.last_valid_stamp) <= 0.25):
             raise ValueError('里程计未稳定 ' + odom.reason)
-        if (not -0.05 <= self.age(perception.sample_stamp) <= 0.30 or
-                (not perception.valid and not perception.recoverable)):
-            raise ValueError('雷达观测失效，' + (perception.reason or '采样超时'))
-        self.clearance = perception.clearance
         wait = ''
-        near = Time.from_msg(perception.near_stamp).nanoseconds
-        if not perception.valid:
-            wait = perception.reason or '等待有效观测'
-        elif not near or not -0.05 <= (self.get_clock().now().nanoseconds - self.guard.stamp)*1e-9 <= .30:
-            wait = '近场点云缺失或已超时'
-        elif self.guard.stamp < near:
-            wait = WAIT_CLOUD
+        if not manual:
+            perception = self.reading('/perception/obstacle_status', 0.30)
+            if (not -0.05 <= self.age(perception.sample_stamp) <= 0.30 or
+                    (not perception.valid and not perception.recoverable)):
+                raise ValueError('雷达观测失效，' + (perception.reason or '采样超时'))
+            self.clearance = perception.clearance
+            if not perception.valid:
+                wait = perception.reason or '等待有效观测'
         if odom.state == odom.DEGRADED:
             wait = '里程计暂时降级'
         if self.mode == 'prior':
@@ -291,7 +276,6 @@ class Mission(Node):
         if wait:
             raise ValueError(wait)
         self.paused = None
-        self.cloud_pending = False
         if self.hardware and self.board.flags & 2:
             raise ValueError('上一次控制尚未释放，请等待新的底盘授权号后再试')
         self.grant = self.board.grant if self.hardware else 0
@@ -404,7 +388,7 @@ class Mission(Node):
         if not self.active:
             return
         self.active = False
-        self.limited.publish(Twist())
+        self.cmd_pub.publish(Twist())
         if self.hardware:
             self.grant_pub.publish(UInt16(data=0))
         self.interrupt()
@@ -627,12 +611,6 @@ class Mission(Node):
         result.angular.z = v.angular.z/scale
         return result
 
-    def publish_manual(self, cmd):
-        previous = self.guard.reason
-        self.limited.publish(self.guard.limit(cmd))
-        if previous != self.guard.reason:
-            self.report(self.guard.reason or '近场限速解除')
-
     def tick(self):
         if not self.active:
             return
@@ -646,12 +624,7 @@ class Mission(Node):
         if self.manual and self.phase == 'manual' and now-self.last_key > .25:
             self.finish('键盘输入断开')
             return
-        first_lag = wait == WAIT_CLOUD and not self.cloud_pending
-        self.cloud_pending = wait == WAIT_CLOUD
-        if first_lag and self.paused is None:
-            # 两个话题可能交换到达次序。这一拍只发零速，不取消路径或要求重新按键。
-            self.velocity = Twist()
-        elif wait:
+        if wait:
             self.pause(wait)
             if now - self.paused >= .30:
                 self.finish('感知恢复超时，' + wait)
@@ -668,12 +641,12 @@ class Mission(Node):
                 return
             self.grant_pub.publish(UInt16(data=self.grant))
             if not self.board.ready:
-                self.limited.publish(cmd)
+                self.cmd_pub.publish(cmd)
                 if now-self.started >= .6:
                     self.finish('零速握手未确认')
                 return
         if wait:
-            self.limited.publish(cmd)
+            self.cmd_pub.publish(cmd)
             return
         if self.manual:
             if self.phase == 'arming':
@@ -684,7 +657,7 @@ class Mission(Node):
                 self.report('键盘已就绪' + ('' if self.hardware else '，USB 已关闭'))
             if now-self.last_cmd < .15:
                 cmd = self.limit_velocity(self.keyboard_speed, self.keyboard_w)
-            self.publish_manual(cmd)
+            self.cmd_pub.publish(cmd)
             return
         if now-self.last_record >= .10:
             self.last_record = now
@@ -705,8 +678,7 @@ class Mission(Node):
             elif self.phase in ('sending', 'planning') and now-self.sent_at > 2.:
                 self.wait_for_path()
         if self.active:
-            # MPPI 已按代价地图避障，导航速度只再经过独立贴身停车检查。
-            self.limited.publish(cmd)
+            self.cmd_pub.publish(cmd)
 
 
 def main():

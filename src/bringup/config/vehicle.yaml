@@ -18,8 +18,7 @@ keyboard_max_yaw_rate: 1.50
 max_speed: 0.80
 max_yaw_rate: 1.50
 corner_speed: 0.64
-# 键盘沿运动轨迹的停车、减速余量（相对车体外接圆，单位 m）。
-# 贴身停车圈和规划半径共用最多 0.05 m 余量，膨胀层沿用减速余量。
-stop_margin: 0.20
-slow_margin: 0.48
+# 仅用于导航代价地图。相对车体外接圆的规划余量和膨胀余量，单位 m。
+planning_margin: 0.05
+inflation_margin: 0.48
 initial_pose: [0.0, 0.0, 0.0, 0.0]   # prior 下的 x, y, z, yaw

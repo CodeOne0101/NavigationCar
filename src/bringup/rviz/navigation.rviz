@@ -63,10 +63,6 @@ Visualization Manager:
       Name: Footprint
       Enabled: true
       Topic: {Value: /local_costmap/published_footprint}
-    - Class: rviz_default_plugins/Polygon
-      Name: Stop
-      Enabled: true
-      Topic: {Value: /safety/stop_zone}
     - Class: rviz_default_plugins/Axes
       Name: Base
       Enabled: true

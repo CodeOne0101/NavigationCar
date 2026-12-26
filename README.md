@@ -55,7 +55,7 @@ NavigationCar_ws/
 
 - **定位**　DALIO 发布 `/odom` 和 `odom → base_link`。建图时由 `mapping` 发布 `map → odom`，先验导航时由 `localization` 发布。相对导航直接使用 `odom`。
 - **导航**　多路点路线沿相邻路点的连线跟踪。单目标或路段受阻时由 SmacPlanner2D 规划，MPPI Omni 输出纵向、横向和旋转速度。
-- **控制**　`mission` 在键盘 `/teleop/velocity` 和导航 `/nav/velocity` 中选择一路。键盘按指令轨迹检查近场，导航由 Nav2 避障。Collision Monitor 对两种模式的 `/nav/limited` 独立做贴身停车检查，输出 `/cmd_vel`，再由 USB 桥发给 C 板。
+- **控制**　`mission` 在键盘 `/teleop/velocity` 和导航 `/nav/velocity` 中选择一路，限速后直接发布 `/cmd_vel`，由 USB 桥发给 C 板。键盘由操作者判断行驶空间，导航由 Nav2 规划避障。
 
 [启动文件](src/bringup/launch/navigation.launch.py) · [依赖与源码来源](dependencies/README.md) · [USB V1 交接文档](docs/usb_protocol.md) · [C 板固件](NavigationCar/README.md) · [轮组布局](NavigationCar/Docs/omni_layout.md)
 
@@ -117,7 +117,7 @@ ip -br -4 address
 - 雷达水平居中，X 向前、Z 向上。光心离地 0.40 m，模板暂按运动中心离地 0.12 m、光心相对运动中心高 0.28 m 设置。若实测运动中心高度不同，同时调整两项，保持 `base_height + lidar_xyz[2] = 0.40`。
 - 启动时由雷达位姿和 `lidar_in_imu` 推算内置 IMU 的位姿。
 
-**从旧版升级**　`ObstacleStatus` 新增了近场时间戳和短时恢复标志。先停止旧节点，整套运行 `bash scripts/build.bash` 并在新终端加载环境。已有的 `.local/vehicle.yaml` 会覆盖模板，核对以下字段并保留本机其他标定。旧文件缺少键盘限速项时，仍沿用对应的导航上限。
+**从旧版升级**　先停止旧节点，整套运行 `bash scripts/build.bash` 并在新终端加载环境。重启整车节点后，用 `ros2 topic info /cmd_vel --verbose` 确认只有 `mission` 一个发布者。已有的 `.local/vehicle.yaml` 会覆盖模板，核对以下字段并保留本机其他标定。旧文件缺少键盘限速项时，仍沿用对应的导航上限。
 
 ```yaml
 base_height: 0.12
@@ -257,7 +257,7 @@ RViz 中青色为参考路线，黄色为当前跟踪路径，绿色为实际轨
 
 以下命令适用于车载机 `~/MHD-Car_ws`。先完成 [USB 联调](#usb)，退出单独运行的 USB 桥，确认 `.local/vehicle.yaml` 中 `calibrated: true`，按实际端口替换 `/dev/ttyACM0`。当前台架固件没有实体急停输入，首次测试请架空车轮并准备独立断电措施。
 
-**终端 A** 启动雷达、里程计、避障和 USB 桥。使用 `odom` 模式，无需加载地图或路线。
+**终端 A** 启动雷达、里程计、导航和 USB 桥。使用 `odom` 模式，无需加载地图或路线。
 
 ```bash
 cd ~/MHD-Car_ws
@@ -280,27 +280,28 @@ ros2 run mission keyboard
 - **桌面连续控制**　窗口使用 PyQt5。按住运动键时每 40 ms 发送一次。可同时按一个平移键和一个旋转键，松开哪个键就停止对应动作。按空格、切换窗口或关闭窗口立即请求零速。重新聚焦后需重新按键。
 - **SSH 终端点动**　无桌面时自动启用。也可以运行 `ros2 run mission keyboard --terminal`。普通终端收不到松键事件，约 100 ms 没有新输入就发零速，系统按键连发过慢时会断续。
 
-**终端 C（可选）** 按[环境配置](#setup)加载同一 ROS 域，检查底盘授权、里程计和近场观测。未指定串口时跳过第一条命令。
+**终端 C（可选）** 按[环境配置](#setup)加载同一 ROS 域，检查底盘授权和里程计。未指定串口时跳过第一条命令。
 
 ```bash
 ros2 topic echo /chassis/status --once
 ros2 topic echo /odometry/status --once
-ros2 topic echo /perception/obstacle_status --once
 ```
 
-连接底盘时，零速握手完成后 `ready` 应为 `true`。里程计须处于 `TRACKING`。可分别用 `ros2 topic echo /teleop/velocity` 和 `ros2 topic echo /cmd_vel` 对照按键输入和保护后的输出。
+连接底盘时，零速握手完成后 `ready` 应为 `true`。里程计须处于 `TRACKING`。可分别用 `ros2 topic echo /teleop/velocity` 和 `ros2 topic echo /cmd_vel` 对照按键输入和限速后的输出。
 
-### 2. 近场限速与暂停
+### 2. 键盘控制与导航避障
+
+**键盘控制由操作者判断障碍和制动距离。** 申请和使用键盘控制时无需等待障碍点云或障碍观测状态。前进、侧移、倒车和自旋均不会因附近出现障碍点而自动减速或停车。松键或按空格停车。
+
+**自动导航**使用全局和局部代价地图规划、跟踪和绕行。两张地图同时接收实测障碍和近场点云，盲区补点参与标记，仅用实测射线清障。路径受阻时仍会等待并重新规划。两种模式的速度输出端都没有独立的贴身停车检查。
+
+`planning_margin` 和 `inflation_margin` 仅用于代价地图，默认车体规划半径约 0.404 m。旧版 `.local/vehicle.yaml` 中的 `stop_margin`（最多取 0.05 m）和 `slow_margin` 仍可沿用，无需手动迁移。
 
 在室内平地，光心高 0.40 m、水平安装时，按 [MID-360 下视角](https://www.livoxtech.com/cn/mid-360/specs) 7° 计算，最近地面约在 `0.40 / tan(7°) ≈ 3.26 m`。实时过滤和建图都按标定高度、DALIO 重力方向计算离地高度。地面点数只用于诊断，缺少地面回波不会撤销控制。
 
-近场半径 1.40 m，按离地 0.06～1.20 m 过滤每个回波。高物体的下部仍可触发保护。系统用里程计保留已见、随后进入下视盲区的低障碍。**初始就在盲区中的低物体可能完全看不到**，已移走的物体也可能保留到重新进入视场。开车前检查低矮障碍和台阶。
+近场半径 1.40 m，按离地 0.06～1.20 m 过滤每个回波。高物体的下部仍可标记为障碍。系统用里程计保留已见、随后进入下视盲区的低障碍。**初始就在盲区中的低物体可能完全看不到**，已移走的物体也可能保留到重新进入视场。开车前检查低矮障碍和台阶。
 
-- **自动导航**　全局和局部代价地图同时接收实测障碍和近场点云，盲区补点也参与绕行。仅用实测射线清障。任务层保留路段限速和受阻重规划，跳过键盘的近场限速。
-- **键盘控制**　沿当前指令的直线或圆弧检查车体外接圆及贴身余量。按默认配置，预计再移动 0.15 m 以内会触碰停车圈边界时停车，0.15～0.43 m 之间随可行距离缩短而减速。侧方墙面未进入行驶范围时可沿墙行驶，前方受阻时可向空旷方向退开。原地自旋由贴身停车圈覆盖。
-- **共用贴身停车**　50 cm 方形车体的规划半径和 Collision Monitor 停车半径均设为约 0.404 m。圈内单点即全向停车，包括倒车和自旋。出现 `Stop polygon` 时检查贴身障碍。
-
-近场点云晚于状态消息到达时，当前控制周期先发零速。雷达帧与里程计短时未配对、里程计或先验定位暂时降级时，任务暂停并清除旧速度。恢复后键盘需重新按键，导航先重新规划到尚未通过的必经点。暂停持续 0.30 s 时撤权，数据超时、定位丢失或底盘故障可更早结束任务。重新申请控制前先处理 `/mission/status` 提示的原因。
+里程计或先验定位暂时降级时，任务暂停并清除旧速度。自动导航还会在障碍观测短时未配对时暂停。恢复后键盘需重新按键，导航先重新规划到尚未通过的必经点。暂停持续 0.30 s 时撤权，数据超时、定位丢失或底盘故障可更早结束任务。重新申请控制前先处理 `/mission/status` 提示的原因。
 
 ### 3. 按键与控制权切换
 
@@ -319,7 +320,7 @@ ros2 topic echo /perception/obstacle_status --once
 
 键盘平移目标为 **0.80 m/s**，斜移时两轴各约 0.566 m/s。自旋目标为 **1.50 rad/s**（约 86°/s），边走边转时同时请求这两项速度。按旧遥控器满杆 3000 RPM、减速比 19、轮半径 7.5 cm 和轮心到车心 20 cm 估算，满杆自旋约 6.20 rad/s，当前键盘自旋相当于约 24% 满杆。
 
-整车启动时，`.local/vehicle.yaml` 中的 `keyboard_max_speed`、`keyboard_max_yaw_rate` 分别限制键盘平移和自旋，模板值为 0.80 和 1.50。旧配置缺少某项时沿用对应的导航上限。实际输出还受近场防撞和下位机限幅约束。更换固件后先架空核对轮向、限流和松键停车，再在隔离场地验证制动距离。
+整车启动时，`.local/vehicle.yaml` 中的 `keyboard_max_speed`、`keyboard_max_yaw_rate` 分别限制键盘平移和自旋，模板值为 0.80 和 1.50。旧配置缺少某项时沿用对应的导航上限。实际输出还受下位机限幅约束。更换固件后先架空核对轮向、限流和松键停车，再在隔离场地验证制动距离。
 
 导航中首次按回车只取消导航。确认停车后再按回车申请键盘。切回导航时先退出键盘，再下发目标。连接实车时，两种切换都要等 C 板重新分配授权号。
 
@@ -366,7 +367,7 @@ ros2 launch bringup navigation.launch.py mode:=prior site:=maps/site_01 \
   route:=routes/prior.yaml port:=/dev/ttyACM0
 ```
 
-**终端 B 确认授权**　确认定位和近场观测正常，按上表检查 `/chassis/status` 的授权状态，再[启动任务](#task)。电动建图则在[建图命令](#mapping)末尾追加相同的 `port` 参数并使用键盘。
+**终端 B 确认授权**　按上表检查 `/chassis/status` 的授权状态。自动导航需确认定位和障碍观测正常，再[启动任务](#task)。电动建图则在[建图命令](#mapping)末尾追加相同的 `port` 参数并使用键盘。
 
 USB 桥先发零速使能帧，收到对应 `ack` 且 `flags.bit1=1` 后才允许非零速度。若握手和释放帧全部丢失，桥只对仍未使能的旧号补发零速释放帧。任务结束、故障或断联后，等新授权号出现，再按回车或发起新导航任务。旧任务不会自动恢复。
 
@@ -445,7 +446,7 @@ ros2 launch bringup navigation.launch.py --show-args
 |---|---|
 | 雷达没有数据 | 对照 `ip -br -4 address` 与 `.local/mid360.json`。确认有线网卡和雷达在同一网段，重启后复查临时网卡地址 |
 | 里程计未进入 `TRACKING` | 静止启动，检查点云、IMU 的频率和时间戳。使用 [DALIO 参数](src/perception/dalio/config/mid360.yaml)核对输入话题和时间偏移 |
-| 近场减速或停车 | 查看 `/mission/status` 和 `ros2 topic echo /diagnostics/cloud_filter --once`。`near_measured` 为当帧近点，`near_projected` 为历史补点，`ground_samples` 为地面诊断计数。在 RViz 查看 `/perception/near_obstacles` |
+| 导航受阻或障碍观测异常 | 查看 `/mission/status` 和 `ros2 topic echo /diagnostics/cloud_filter --once`。`near_measured` 为当帧近点，`near_projected` 为历史补点，`ground_samples` 为地面诊断计数。在 RViz 查看 `/perception/near_obstacles` |
 | 先验定位未确认 | 检查地图是否匹配场地，用 RViz 重设初始位姿，查看 [配准参数](src/perception/localization/config/localization.yaml) |
 | 路线未执行 | 读取 `/mission/start` 的返回消息和 `/mission/status`。确认路线模式、[任务条件](src/navigation/mission/mission.py)、传感器状态和 USB 授权 |
 | 调整速度与避障 | `.local/vehicle.yaml` 中自主导航默认平移上限 0.80 m/s、转弯 0.64 m/s、角速度上限 1.50 rad/s。[键盘控制](#keyboard)单独限速。核对 [Nav2 配置](src/navigation/nav2_config/config/nav2.yaml)和[底盘限幅](NavigationCar/Config/chassis_config.h)，实测各方向制动距离、延迟和盲区后再提速 |

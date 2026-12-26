@@ -173,7 +173,7 @@ class Bridge final : public rclcpp::Node {
       return;
     }
     if (!grant_ || t < next_tx_) return;
-    // 防止误开普通 teleop 后直接向 /cmd_vel 混入绕过近场保护的速度。
+    // 防止其他速度源与 mission 同时向 /cmd_vel 发指令。
     if (velocity_->get_publisher_count() > 1 || request_->get_publisher_count() > 1) {
       release("速度或授权话题存在多个发布者");
       return;

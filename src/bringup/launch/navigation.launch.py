@@ -29,11 +29,17 @@ def nav_params(mode, cfg, sim):
     # Nav2 的两个代价地图节点分别位于各自命名空间，使用同一份车体尺寸。
     nav = yaml.safe_load(Path(share('nav2_config', 'config/nav2.yaml')).read_text())
     radius = math.hypot(cfg['half_length'], cfg['half_width'])
-    # 规划时就留出贴身停车区，避免规划出底盘无法执行的贴障路径。
-    stop_radius = radius + min(0.05, cfg['stop_margin'])
+    # 兼容旧车辆配置，原停车余量最多有 5 cm 计入规划半径。
+    if 'planning_margin' in cfg:
+        margin = float(cfg['planning_margin'])
+    else:
+        margin = min(float(cfg.get('stop_margin', 0.05)), 0.05)
+    inflation = float(cfg.get('inflation_margin', cfg.get('slow_margin', 0.48)))
+    if not all(math.isfinite(v) and v >= 0 for v in (margin, inflation)):
+        raise ValueError('导航规划余量和膨胀余量应为非负数')
     common = nav.pop('costmap')
-    common.update(robot_radius=stop_radius, use_sim_time=sim)
-    common['inflation_layer']['inflation_radius'] = max(0.65, radius + cfg['slow_margin'])
+    common.update(robot_radius=radius + margin, use_sim_time=sim)
+    common['inflation_layer']['inflation_radius'] = max(0.65, radius + margin, radius + inflation)
     local = dict(common, global_frame='odom', width=5, height=5)
     world = dict(common, global_frame='odom', width=16, height=16, track_unknown_space=True)
     if mode != 'odom':
@@ -44,8 +50,6 @@ def nav_params(mode, cfg, sim):
     speed = cfg['max_speed']
     nav['controller_server']['FollowPath'].update(
         vx_max=speed, vx_min=-speed, vy_max=speed, wz_max=cfg['max_yaw_rate'])
-    collision = nav['collision_monitor']
-    collision['Stop']['radius'] = stop_radius
     result = {name: {'ros__parameters': dict(values, use_sim_time=sim)}
               for name, values in nav.items()}
     for name, values in [('local_costmap', local), ('global_costmap', world)]:
@@ -74,14 +78,12 @@ def setup(context):
     cfg.setdefault('keyboard_max_yaw_rate', cfg['max_yaw_rate'])
     for key in ('base_height', 'half_length', 'half_width', 'min_height', 'max_height',
                 'keyboard_max_speed', 'keyboard_max_yaw_rate',
-                'max_speed', 'max_yaw_rate', 'corner_speed', 'stop_margin', 'slow_margin'):
+                'max_speed', 'max_yaw_rate', 'corner_speed'):
         cfg[key] = float(cfg[key])
         if not math.isfinite(cfg[key]) or cfg[key] <= 0:
             raise ValueError(f'车辆参数 {key} 应为正数')
-    if not (cfg['min_height'] < cfg['max_height'] and cfg['stop_margin'] < cfg['slow_margin']
-            and cfg['corner_speed'] <= cfg['max_speed']
-            and math.hypot(cfg['half_length'], cfg['half_width']) + cfg['slow_margin'] <= 1.4):
-        raise ValueError('检查车体、障碍物高度、弯道速度与近场半径，近场观测上限 1.4 m')
+    if not (cfg['min_height'] < cfg['max_height'] and cfg['corner_speed'] <= cfg['max_speed']):
+        raise ValueError('检查障碍物高度和弯道速度')
     if port and (sim or source != 'live'):
         raise ValueError('串口输出要求 input:=live 和真实时钟，回放请留空 port')
     if port and not calibrated:
@@ -152,30 +154,26 @@ def setup(context):
               'publish_prior': arg('rviz') == 'true'},
              [share('localization', 'config/localization.yaml')])
 
-    # 键盘与导航共享贴身停车检查。纯建图不启动规划器、控制器或地图服务器。
-    node('cloud_filter', 'cloud_filter', dict(shape, base_height=cfg['base_height'], require_near_field=True),
+    node('cloud_filter', 'cloud_filter', dict(shape, base_height=cfg['base_height']),
          [share('cloud_filter', 'config/filter.yaml')])
-    params = nav_params(mode, cfg, sim)
-    managed = ['collision_monitor']
-    if mode == 'prior':
-        node('nav2_map_server', 'map_server', {'yaml_filename': str(site / 'map.yaml')})
-        managed.insert(0, 'map_server')
-    node('nav2_collision_monitor', 'collision_monitor', files=[params])
     if mode != 'mapping':
-        managed.extend(['planner_server', 'controller_server'])
+        params = nav_params(mode, cfg, sim)
+        managed = ['planner_server', 'controller_server']
+        if mode == 'prior':
+            node('nav2_map_server', 'map_server', {'yaml_filename': str(site / 'map.yaml')})
+            managed.insert(0, 'map_server')
         node('nav2_planner', 'planner_server', files=[params])
         node('nav2_controller', 'controller_server', files=[params],
              remappings=[('cmd_vel', '/nav/velocity')])
-    node('nav2_lifecycle_manager', 'lifecycle_manager',
-         {'autostart': True, 'node_names': managed}, name='navigation_lifecycle')
+        node('nav2_lifecycle_manager', 'lifecycle_manager',
+             {'autostart': True, 'node_names': managed}, name='navigation_lifecycle')
     limits = {k: cfg[k] for k in ('max_speed', 'max_yaw_rate')}
     keyboard = {'keyboard_' + k: cfg['keyboard_' + k] for k in limits}
     if port:
-        # mission 分别限速，USB 桥对防撞后的速度取两种模式的共同上限。
+        # mission 分别限速，USB 桥取两种模式的共同上限。
         bridge = {k: max(limits[k], keyboard['keyboard_' + k]) for k in limits}
         node('usb_bridge', 'usb_bridge', dict(bridge, port=port))
-    guard = {k: cfg[k] for k in ('half_length', 'half_width', 'stop_margin', 'slow_margin')}
-    node('mission', 'mission', dict(limits, **keyboard, **guard, mode=mode, route=route, hardware=bool(port),
+    node('mission', 'mission', dict(limits, **keyboard, mode=mode, route=route, hardware=bool(port),
          corner_speed=cfg['corner_speed'], run_dir=str(Path(arg('runs')).resolve())))
     if arg('rviz') == 'true':
         node('rviz2', 'rviz2', arguments=['-d', share('bringup', 'rviz/navigation.rviz'),
