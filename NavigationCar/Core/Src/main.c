@@ -30,7 +30,8 @@ int main(void)
 {
     HAL_Init(); SystemClock_Config(); MX_GPIO_Init(); MX_CAN1_Init();
     App_ChassisInit(); MX_USB_DEVICE_Init(); Watchdog_Init();
-    while (1) { App_ChassisPoll(); IWDG->KR = 0xaaaa; }
+    App_ChassisStart();
+    while (1) { }
 }
 void Error_Handler(void)
 {

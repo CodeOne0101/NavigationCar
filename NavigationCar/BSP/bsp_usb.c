@@ -10,7 +10,9 @@ static volatile uint16_t head, tail;
 static volatile uint32_t epoch;
 int BSP_USBConnected(void) { return hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED; }
 uint32_t BSP_USBEpoch(void) { return epoch; }
-void BSP_USBEvent(void) { ++epoch; }
+__attribute__((weak)) void BSP_USBOnRxISR(void) {}
+__attribute__((weak)) void BSP_USBOnEventISR(void) {}
+void BSP_USBEvent(void) { ++epoch; BSP_USBOnEventISR(); }
 void BSP_USBReceive(const uint8_t *data, uint32_t len, uint32_t now)
 {
     uint32_t i;
@@ -20,6 +22,7 @@ void BSP_USBReceive(const uint8_t *data, uint32_t len, uint32_t now)
         rx[head] = data[i]; arrival[head] = now;
         __DMB(); head = next;
     }
+    if (len > 0U) BSP_USBOnRxISR();
 }
 int BSP_USBRead(uint8_t *byte, uint32_t *arrival_ms)
 {

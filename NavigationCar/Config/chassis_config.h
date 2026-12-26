@@ -9,7 +9,7 @@
 #define NAV_SOFTWARE_ONLY_ARM 1
 #define NAV_SW_ARM_ACTIVE (NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && \
                            !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED)
-#define NAV_CONTROL_MS 10U
+#define NAV_CONTROL_MS 2U
 #define NAV_STATUS_MS 50U
 #define NAV_COMMAND_TIMEOUT_MS 200U
 #define NAV_FEEDBACK_TIMEOUT_MS 100U
@@ -39,6 +39,8 @@
     {2.5f, 25.0f, 0.020f}, /* ID 3: rear-right */ \
     {2.5f, 25.0f, 0.020f}  /* ID 4: rear-left */ \
 }
+/* First-order low-pass filter time constant for the speed PID derivative term. */
+#define NAV_SPEED_D_TAU_S 0.010f
 /* Keep the commissioning current cap; the reference cap was 16000. */
 #define NAV_MAX_CURRENT 3000.0f
 #define NAV_MAX_INTEGRAL (0.5f * 5000.0f)
