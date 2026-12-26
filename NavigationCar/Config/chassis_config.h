@@ -9,15 +9,15 @@
 #define NAV_SOFTWARE_ONLY_ARM 1
 #define NAV_SW_ARM_ACTIVE (NAV_COMMISSIONED && NAV_SOFTWARE_ONLY_ARM && \
                            !NAV_ARM_INPUT_CONFIGURED && !NAV_ESTOP_INPUT_CONFIGURED)
-#define NAV_CONTROL_MS 10U
+#define NAV_CONTROL_MS 2U
 #define NAV_STATUS_MS 50U
 #define NAV_COMMAND_TIMEOUT_MS 200U
 #define NAV_FEEDBACK_TIMEOUT_MS 100U
 #define NAV_MOTOR_MAX_TEMP 80U
 #define NAV_MAX_RPM 2000.0f
-#define NAV_MAX_VX 0.30f
-#define NAV_MAX_VY 0.30f
-#define NAV_MAX_WZ 0.50f
+#define NAV_MAX_VX 0.80f
+#define NAV_MAX_VY 0.80f
+#define NAV_MAX_WZ 1.50f
 /* Confirmed: diameter 150 mm; opposite-wheel center spacing 400 mm. */
 #define NAV_WHEEL_RADIUS_M 0.075f
 #define NAV_OPPOSITE_WHEEL_SPACING_M 0.40f
@@ -32,11 +32,15 @@
 #define NAV_KINEMATICS_MODEL 2
 /* ID order: front-left, front-right, rear-right, rear-left. Verify individually. */
 #define NAV_MOTOR_SIGNS {1.0f, -1.0f, -1.0f, 1.0f}
-/* Motor-control-1 uses discrete gains at a 20 ms sample period. */
-#define NAV_REFERENCE_PID_DT_S 0.020f
-#define NAV_SPEED_KP 2.5f
-#define NAV_SPEED_KI (0.5f / NAV_REFERENCE_PID_DT_S)
-#define NAV_SPEED_KD (1.0f * NAV_REFERENCE_PID_DT_S)
+/* Kp, Ki, Kd with dt in seconds. Initial values are from Motor-control-1. */
+#define NAV_MOTOR_SPEED_GAINS { \
+    {2.5f, 25.0f, 0.020f}, /* ID 1: front-left */ \
+    {2.5f, 25.0f, 0.020f}, /* ID 2: front-right */ \
+    {2.5f, 25.0f, 0.020f}, /* ID 3: rear-right */ \
+    {2.5f, 25.0f, 0.020f}  /* ID 4: rear-left */ \
+}
+/* First-order low-pass filter time constant for the speed PID derivative term. */
+#define NAV_SPEED_D_TAU_S 0.010f
 /* Keep the commissioning current cap; the reference cap was 16000. */
 #define NAV_MAX_CURRENT 3000.0f
 #define NAV_MAX_INTEGRAL (0.5f * 5000.0f)

@@ -403,7 +403,7 @@ inflation_radius: 0.60
 
 规划参数单位为米。用上面两项替换旧的 `stop_margin`、`slow_margin` 或 `inflation_margin`，保留车辆标定和限速。修改 `.local/vehicle.yaml` 后重新启动导航。
 
-速度单位为 m/s 和 rad/s。[C 板配置](NavigationCar/Config/chassis_config.h)对键盘和导航共用限幅，X、Y 各轴为 0.30 m/s，角速度为 0.50 rad/s。实车以实际烧录版本为准。
+仓库中的 [C 板配置](NavigationCar/Config/chassis_config.h)对键盘和导航共用限幅，X、Y 各轴为 0.80 m/s，角速度为 1.50 rad/s。单轮转速上限 `NAV_MAX_RPM` 为 2000 RPM。实车以实际烧录的固件为准。
 
 </details>
 
